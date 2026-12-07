@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { TRANSLATIONS } from "./i18n";
+import ProjectsView from "./ProjectsView";
+import { getDescendantIds } from "./projectUtils";
 
 const STORAGE_KEY = "planease_tasks";
 const NOTIFIED_KEY = "planease_notified_tasks";
@@ -235,12 +237,18 @@ function sortTaskItemsByTime(items) {
 function normalizeStoredTask(task) {
   return {
     id: task.id || crypto.randomUUID(),
+    parentId: task.parentId || null,
+    isProject: Boolean(task.isProject),
     title: task.title || "Công việc chưa đặt tên",
+    notes: task.notes || "",
     date: task.date || formatDateLocal(new Date()),
     startTime: task.startTime || "08:00",
     durationValue: Number(task.durationValue || 1),
     durationUnit: task.durationUnit || "hour",
-    remindBefore: Number(task.remindBefore || 10),
+    scheduleReminderEnabled: task.scheduleReminderEnabled !== false,
+    remindBefore: Number(task.remindBefore ?? 10),
+    focusReminderEnabled: task.focusReminderEnabled !== false,
+    focusInterval: Number(task.focusInterval || 10),
     repeatEnabled: Boolean(task.repeatEnabled),
     repeatEvery: Number(task.repeatEvery || 1),
     repeatUnit: task.repeatUnit || "day",
@@ -250,7 +258,7 @@ function normalizeStoredTask(task) {
     done: Boolean(task.done),
     isUrgent: Boolean(task.isUrgent),
     isImportant: Boolean(task.isImportant),
-    focusInterval: Number(task.focusInterval || 10),
+    attachments: Array.isArray(task.attachments) ? task.attachments : [],
     createdAt: task.createdAt || new Date().toISOString(),
   };
 }
@@ -996,6 +1004,7 @@ function App() {
   const t = TRANSLATIONS[lang];
 
   const [activePage, setActivePage] = useState("home");
+  const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [inputText, setInputText] = useState("");
   const [draftTask, setDraftTask] = useState(null);
   const [editingTaskId, setEditingTaskId] = useState(null);
@@ -1137,7 +1146,7 @@ function App() {
       const upcoming = [];
 
       tasks.forEach((task) => {
-        if (task.done) return;
+        if (task.done || task.scheduleReminderEnabled === false) return;
 
         const taskDateTime = new Date(`${task.date}T${task.startTime || "08:00"}`);
         const remindTime = new Date(taskDateTime.getTime() - Number(task.remindBefore || 0) * 60000);
@@ -1399,9 +1408,30 @@ function App() {
     setDraftTask(parseNaturalTask(example));
   }
 
+  function addProjectItems(newItems) {
+    setTasks((prev) => [...newItems.map(normalizeStoredTask), ...prev]);
+  }
+
+  function updateTaskById(taskId, patch) {
+    setTasks((prev) =>
+      prev.map((task) => (task.id === taskId ? { ...task, ...patch } : task))
+    );
+  }
+
+  function deleteTaskTree(rootId) {
+    const descIds = getDescendantIds(rootId, tasks);
+    descIds.add(rootId);
+    setTasks((prev) => prev.filter((task) => !descIds.has(task.id)));
+    if (activeFocusSession?.taskId && descIds.has(activeFocusSession.taskId)) {
+      setActiveFocusSession(null);
+    }
+    setActiveReminders((prev) => prev.filter((r) => !descIds.has(r.task?.id)));
+  }
+
   function renderNav() {
     const pages = [
       { key: "home", label: t.nav.home },
+      { key: "projects", label: t.nav.projects },
       { key: "calendar", label: t.nav.calendar },
       { key: "guide", label: t.nav.guide },
       { key: "contact", label: t.nav.contact },
@@ -2371,6 +2401,25 @@ function App() {
 
       <main>
         {activePage === "home" && renderHome()}
+        {activePage === "projects" && (
+          <ProjectsView
+            tasks={tasks}
+            t={t}
+            lang={lang}
+            taskTypeKeys={TASK_TYPE_KEYS}
+            typeColors={TYPE_COLORS}
+            remindValues={REMIND_VALUES}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={setSelectedProjectId}
+            onAddItems={addProjectItems}
+            onUpdateTask={updateTaskById}
+            onToggleDone={toggleTaskDone}
+            onDeleteTree={deleteTaskTree}
+            onStartFocus={startFocusSession}
+            activeFocusTaskId={activeFocusSession?.taskId}
+            parseDateFromText={parseDateFromText}
+          />
+        )}
         {activePage === "guide" && renderGuide()}
         {activePage === "calendar" && renderCalendar()}
         {activePage === "contact" && renderContact()}
