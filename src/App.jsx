@@ -1,37 +1,45 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
+import { TRANSLATIONS } from "./i18n";
 
 const STORAGE_KEY = "planease_tasks";
 const NOTIFIED_KEY = "planease_notified_tasks";
 const FEEDBACK_KEY = "planease_feedback";
 const FOCUS_SESSION_KEY = "planease_focus_session";
+const LANG_KEY = "planease_lang";
 const OWNER_EMAIL = "quynhchipt.ftu@gmail.com";
 
-const TASK_TYPES = [
-  { value: "deadline", label: "Deadline" },
-  { value: "study", label: "Học tập" },
-  { value: "appointment", label: "Lịch hẹn" },
-  { value: "household", label: "Việc nhà" },
-  { value: "personal", label: "Cá nhân" },
-  { value: "work", label: "Công việc" },
-  { value: "health", label: "Sức khỏe" },
-  { value: "finance", label: "Tài chính" },
-  { value: "social", label: "Bạn bè / xã hội" },
-  { value: "project", label: "Dự án" },
-  { value: "custom", label: "Tự nhập loại khác" },
+const TASK_TYPE_KEYS = [
+  "deadline",
+  "study",
+  "appointment",
+  "household",
+  "personal",
+  "work",
+  "health",
+  "finance",
+  "social",
+  "project",
+  "custom",
 ];
 
-const REMIND_OPTIONS = [
-  { value: 0, label: "Đúng giờ" },
-  { value: 5, label: "Trước 5 phút" },
-  { value: 10, label: "Trước 10 phút" },
-  { value: 15, label: "Trước 15 phút" },
-  { value: 30, label: "Trước 30 phút" },
-  { value: 60, label: "Trước 1 giờ" },
-  { value: 1440, label: "Trước 1 ngày" },
-];
+const TYPE_COLORS = {
+  deadline: "#d93025",
+  study: "#3f51b5",
+  appointment: "#7c3aed",
+  household: "#e67c22",
+  personal: "#039be5",
+  work: "#0f766e",
+  health: "#0b8043",
+  finance: "#ca8a04",
+  social: "#d81b60",
+  project: "#4f46e5",
+  custom: "#334155",
+};
 
-const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+const REMIND_VALUES = [0, 5, 10, 15, 30, 60, 1440];
+const HOUR_ROW_HEIGHT = 52;
+const HOURS_24 = Array.from({ length: 24 }, (_, idx) => idx);
 
 function stripVietnamese(text = "") {
   return text
@@ -94,6 +102,65 @@ function endOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
 }
 
+function getISOWeekNumber(date) {
+  const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = target.getUTCDay() || 7;
+  target.setUTCDate(target.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
+  return Math.ceil((((target - yearStart) / 86400000) + 1) / 7);
+}
+
+function getCalendarMonthMatrix(year, monthIndex) {
+  const firstDay = new Date(year, monthIndex, 1);
+  const gridStart = startOfWeek(firstDay);
+  return Array.from({ length: 42 }, (_, idx) => {
+    const cellDate = addDays(gridStart, idx);
+    return {
+      dateStr: formatDateLocal(cellDate),
+      dayNum: cellDate.getDate(),
+      inMonth: cellDate.getMonth() === monthIndex,
+    };
+  });
+}
+
+function getLocalGmtLabel() {
+  const offsetMin = -new Date().getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const hours = Math.floor(Math.abs(offsetMin) / 60);
+  return `GMT${sign}${hours}`;
+}
+
+function formatHourLabel(hour, lang) {
+  if (hour === 0) return "";
+  if (lang === "en") {
+    if (hour < 12) return `${hour} AM`;
+    if (hour === 12) return "12 PM";
+    return `${hour - 12} PM`;
+  }
+  return `${pad2(hour)}:00`;
+}
+
+function timeToMinutes(timeString = "08:00") {
+  const [h, m] = String(timeString).split(":").map(Number);
+  return (Number.isFinite(h) ? h : 8) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+function formatEventTimeRange(startTime, durationMinutes, lang) {
+  const startMin = timeToMinutes(startTime);
+  const endMin = Math.min(startMin + Math.max(durationMinutes, 15), 24 * 60);
+  const fmt = (total) => {
+    const h = Math.floor(total / 60) % 24;
+    const m = total % 60;
+    if (lang === "en") {
+      const period = h >= 12 ? "pm" : "am";
+      const h12 = h % 12 || 12;
+      return m === 0 ? `${h12}${period}` : `${h12}:${pad2(m)}${period}`;
+    }
+    return `${pad2(h)}:${pad2(m)}`;
+  };
+  return `${fmt(startMin)} – ${fmt(endMin)}`;
+}
+
 function isDateBetween(dateString, startString, endString) {
   const value = parseDateLocal(dateString).getTime();
   const start = parseDateLocal(startString).getTime();
@@ -101,9 +168,9 @@ function isDateBetween(dateString, startString, endString) {
   return value >= start && value <= end;
 }
 
-function formatDisplayDate(dateString) {
+function formatDisplayDate(dateString, locale = "vi-VN") {
   const date = parseDateLocal(dateString);
-  return date.toLocaleDateString("vi-VN", {
+  return date.toLocaleDateString(locale, {
     weekday: "long",
     day: "2-digit",
     month: "2-digit",
@@ -111,29 +178,22 @@ function formatDisplayDate(dateString) {
   });
 }
 
-function formatShortDate(dateString) {
+function formatShortDate(dateString, locale = "vi-VN") {
   const date = parseDateLocal(dateString);
-  return date.toLocaleDateString("vi-VN", {
+  return date.toLocaleDateString(locale, {
     day: "2-digit",
     month: "2-digit",
   });
 }
 
-function getTaskTypeLabel(task) {
+function getTaskTypeLabel(task, t) {
   if (task.type === "custom" && task.customType) return task.customType;
-  return TASK_TYPES.find((type) => type.value === task.type)?.label || "Khác";
+  return t.taskTypes[task.type] || t.taskTypes.custom;
 }
 
-function getDurationLabel(task) {
-  const unitMap = {
-    minute: "phút",
-    hour: "giờ",
-    day: "ngày",
-  };
-
-  return `${task.durationValue || 1} ${unitMap[task.durationUnit] || "giờ"}`;
+function getDurationLabel(task, t) {
+  return `${task.durationValue || 1} ${t.units[task.durationUnit] || t.units.hour}`;
 }
-
 
 function getDurationInMinutes(task) {
   const value = Number(task.durationValue || 1);
@@ -144,31 +204,14 @@ function getDurationInMinutes(task) {
   return value * 60;
 }
 
-function getTaskStartDateTime(task) {
-  return new Date(`${task.date || formatDateLocal(new Date())}T${task.startTime || "08:00"}`);
-}
-
-function getTaskEndDateTime(task) {
-  return new Date(getTaskStartDateTime(task).getTime() + getDurationInMinutes(task) * 60000);
-}
-
 function formatClockFromDate(value) {
   const date = new Date(value);
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
-function getRepeatLabel(task) {
+function getRepeatLabel(task, t) {
   if (!task.repeatEnabled) return "";
-  const unitMap = {
-    minute: "phút",
-    hour: "giờ",
-    day: "ngày",
-    week: "tuần",
-    month: "tháng",
-    year: "năm",
-  };
-
-  return `Lặp lại mỗi ${task.repeatEvery || 1} ${unitMap[task.repeatUnit] || "ngày"}`;
+  return `${t.taskCard.repeatPrefix} ${task.repeatEvery || 1} ${t.units[task.repeatUnit] || t.units.day}`;
 }
 
 function getTaskDateTimeValue(task) {
@@ -253,37 +296,37 @@ function parseDateFromText(originalText) {
     return formatDateLocal(addDays(today, 2));
   }
 
-  if (text.includes("mai") || text.includes("ngay mai")) {
+  if (text.includes("mai") || text.includes("ngay mai") || text.includes("tomorrow")) {
     return formatDateLocal(addDays(today, 1));
   }
 
-  if (text.includes("hom nay") || text.includes("toi nay") || text.includes("sang nay") || text.includes("chieu nay")) {
+  if (text.includes("hom nay") || text.includes("toi nay") || text.includes("sang nay") || text.includes("chieu nay") || text.includes("today") || text.includes("tonight")) {
     return formatDateLocal(today);
   }
 
   if (text.includes("dau tuan sau")) return formatDateLocal(startOfWeek(addDays(today, 7)));
   if (text.includes("giua tuan sau")) return formatDateLocal(addDays(startOfWeek(addDays(today, 7)), 2));
   if (text.includes("cuoi tuan sau")) return formatDateLocal(addDays(startOfWeek(addDays(today, 7)), 5));
-  if (text.includes("cuoi tuan")) return formatDateLocal(addDays(startOfWeek(today), 5));
-  if (text.includes("tuan sau") || text.includes("tuan toi")) return formatDateLocal(addDays(today, 7));
+  if (text.includes("cuoi tuan") || text.includes("weekend")) return formatDateLocal(addDays(startOfWeek(today), 5));
+  if (text.includes("tuan sau") || text.includes("tuan toi") || text.includes("next week")) return formatDateLocal(addDays(today, 7));
 
   if (text.includes("dau thang sau")) return formatDateLocal(new Date(today.getFullYear(), today.getMonth() + 1, 1));
   if (text.includes("cuoi thang sau")) return formatDateLocal(new Date(today.getFullYear(), today.getMonth() + 2, 0));
   if (text.includes("cuoi thang")) return formatDateLocal(new Date(today.getFullYear(), today.getMonth() + 1, 0));
 
   const weekdays = [
-    { keys: ["thu hai", "t2"], value: 1 },
-    { keys: ["thu ba", "t3"], value: 2 },
-    { keys: ["thu tu", "t4"], value: 3 },
-    { keys: ["thu nam", "t5"], value: 4 },
-    { keys: ["thu sau", "t6"], value: 5 },
-    { keys: ["thu bay", "t7"], value: 6 },
-    { keys: ["chu nhat", "cn"], value: 7 },
+    { keys: ["thu hai", "t2", "monday"], value: 1 },
+    { keys: ["thu ba", "t3", "tuesday"], value: 2 },
+    { keys: ["thu tu", "t4", "wednesday"], value: 3 },
+    { keys: ["thu nam", "t5", "thursday"], value: 4 },
+    { keys: ["thu sau", "t6", "friday"], value: 5 },
+    { keys: ["thu bay", "t7", "saturday"], value: 6 },
+    { keys: ["chu nhat", "cn", "sunday"], value: 7 },
   ];
 
   const matchedWeekday = weekdays.find((day) => day.keys.some((key) => text.includes(key)));
   if (matchedWeekday) {
-    return formatDateLocal(getNextWeekdayDate(today, matchedWeekday.value, text.includes("tuan sau")));
+    return formatDateLocal(getNextWeekdayDate(today, matchedWeekday.value, text.includes("tuan sau") || text.includes("next week")));
   }
 
   return formatDateLocal(date);
@@ -291,6 +334,16 @@ function parseDateFromText(originalText) {
 
 function parseTimeFromText(originalText) {
   const text = stripVietnamese(originalText);
+
+  const enAmPm = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
+  if (enAmPm) {
+    let hour = Number(enAmPm[1]);
+    const minute = enAmPm[2] ? Number(enAmPm[2]) : 0;
+    const period = enAmPm[3];
+    if (period === "pm" && hour < 12) hour += 12;
+    if (period === "am" && hour === 12) hour = 0;
+    return `${pad2(Math.min(hour, 23))}:${pad2(Math.min(minute, 59))}`;
+  }
 
   const hourMinute = text.match(/\b(\d{1,2})\s*(?:h|gio|:)\s*(\d{1,2})?\s*(sang|chieu|toi|dem|khuya)?\b/);
   if (hourMinute) {
@@ -315,12 +368,12 @@ function parseTimeFromText(originalText) {
   if (text.includes("sang som")) return "06:00";
   if (text.includes("dau gio chieu")) return "13:30";
   if (text.includes("cuoi gio chieu")) return "17:00";
-  if (text.includes("nua dem")) return "00:00";
-  if (text.includes("sang")) return "08:00";
-  if (text.includes("trua")) return "12:00";
-  if (text.includes("chieu")) return "15:00";
-  if (text.includes("toi")) return "20:00";
-  if (text.includes("khuya")) return "22:00";
+  if (text.includes("nua dem") || text.includes("midnight")) return "00:00";
+  if (text.includes("sang") || text.includes("morning")) return "08:00";
+  if (text.includes("trua") || text.includes("noon")) return "12:00";
+  if (text.includes("chieu") || text.includes("afternoon")) return "15:00";
+  if (text.includes("toi") || text.includes("evening")) return "20:00";
+  if (text.includes("khuya") || text.includes("night")) return "22:00";
 
   return "08:00";
 }
@@ -332,17 +385,17 @@ function parseDurationFromText(originalText) {
     return { durationValue: 90, durationUnit: "minute" };
   }
 
-  if (text.includes("nua tieng") || text.includes("nua gio")) {
+  if (text.includes("nua tieng") || text.includes("nua gio") || text.includes("half an hour")) {
     return { durationValue: 30, durationUnit: "minute" };
   }
 
-  const minuteMatch = text.match(/(?:trong|khoang)?\s*(\d+)\s*(?:phut|p)\b/);
+  const minuteMatch = text.match(/(?:trong|khoang|for)?\s*(\d+)\s*(?:phut|p|minutes?|mins?)\b/);
   if (minuteMatch) return { durationValue: Number(minuteMatch[1]), durationUnit: "minute" };
 
-  const hourMatch = text.match(/(?:trong|khoang)?\s*(\d+)\s*(?:gio|tieng)\b/);
+  const hourMatch = text.match(/(?:trong|khoang|for)?\s*(\d+)\s*(?:gio|tieng|hours?|hrs?)\b/);
   if (hourMatch) return { durationValue: Number(hourMatch[1]), durationUnit: "hour" };
 
-  const dayMatch = text.match(/(?:trong|khoang)?\s*(\d+)\s*ngay\b/);
+  const dayMatch = text.match(/(?:trong|khoang|for)?\s*(\d+)\s*(?:ngay|days?)\b/);
   if (dayMatch) return { durationValue: Number(dayMatch[1]), durationUnit: "day" };
 
   return { durationValue: 1, durationUnit: "hour" };
@@ -351,17 +404,25 @@ function parseDurationFromText(originalText) {
 function parseRepeatFromText(originalText) {
   const text = stripVietnamese(originalText);
 
-  const customRepeat = text.match(/(?:moi|cach moi)\s+(\d+)\s*(phut|gio|tieng|ngay|tuan|thang|nam)/);
+  const customRepeat = text.match(/(?:moi|cach moi|every)\s+(\d+)\s*(phut|gio|tieng|ngay|tuan|thang|nam|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)/);
   if (customRepeat) {
-    const unitRaw = customRepeat[2];
+    const unitRaw = customRepeat[2].replace(/s$/, "");
     const unitMap = {
       phut: "minute",
+      minute: "minute",
+      min: "minute",
       gio: "hour",
       tieng: "hour",
+      hour: "hour",
+      hr: "hour",
       ngay: "day",
+      day: "day",
       tuan: "week",
+      week: "week",
       thang: "month",
+      month: "month",
       nam: "year",
+      year: "year",
     };
 
     return {
@@ -391,19 +452,19 @@ function parseRepeatFromText(originalText) {
     };
   }
 
-  if (["moi ngay", "hang ngay", "hang ngay", "ngay nao cung", "moi sang", "moi chieu", "moi toi"].some((key) => text.includes(key))) {
+  if (["moi ngay", "hang ngay", "ngay nao cung", "moi sang", "moi chieu", "moi toi", "every day", "daily"].some((key) => text.includes(key))) {
     return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "day" };
   }
 
-  if (["moi tuan", "hang tuan", "hang tuan"].some((key) => text.includes(key))) {
+  if (["moi tuan", "hang tuan", "every week", "weekly"].some((key) => text.includes(key))) {
     return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "week" };
   }
 
-  if (["moi thang", "hang thang", "hang thang"].some((key) => text.includes(key))) {
+  if (["moi thang", "hang thang", "every month", "monthly"].some((key) => text.includes(key))) {
     return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "month" };
   }
 
-  if (["moi nam", "hang nam", "hang nam"].some((key) => text.includes(key))) {
+  if (["moi nam", "hang nam", "every year", "yearly"].some((key) => text.includes(key))) {
     return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "year" };
   }
 
@@ -417,15 +478,15 @@ function includesAny(text, keywords) {
 function parseTypeFromText(originalText) {
   const text = stripVietnamese(originalText);
 
-  if (includesAny(text, ["deadline", "han nop", "han chot", "han cuoi", "nop bai", "nop kltn", "due date"])) return "deadline";
-  if (includesAny(text, ["hoc", "on", "on thi", "lam bai tap", "viet bao cao", "viet khoa luan", "ielts"])) return "study";
+  if (includesAny(text, ["deadline", "han nop", "han chot", "han cuoi", "nop bai", "nop kltn", "due date", "thesis"])) return "deadline";
+  if (includesAny(text, ["hoc", "on", "on thi", "lam bai tap", "viet bao cao", "viet khoa luan", "ielts", "study", "exam", "english"])) return "study";
   if (includesAny(text, ["hop", "hen", "gap", "meeting", "phong van", "thuyet trinh", "bao ve", "call", "zoom"])) return "appointment";
-  if (includesAny(text, ["don", "giat", "nau", "rua bat", "di cho", "do rac"])) return "household";
-  if (includesAny(text, ["di lam", "ca lam", "task cong ty", "bao cao cong viec", "hop cong ty"])) return "work";
-  if (includesAny(text, ["uong nuoc", "uong thuoc", "tap gym", "tap the duc", "chay bo", "yoga", "di kham"])) return "health";
-  if (includesAny(text, ["thanh toan", "dong tien", "chuyen khoan", "tra tien", "dong hoc phi", "tra no"])) return "finance";
-  if (includesAny(text, ["di choi", "di an", "di cafe", "sinh nhat", "gap ban"])) return "social";
-  if (includesAny(text, ["du an", "prototype", "design", "test user", "khao sat", "bao cao du an"])) return "project";
+  if (includesAny(text, ["don", "giat", "nau", "rua bat", "di cho", "do rac", "clean", "laundry"])) return "household";
+  if (includesAny(text, ["di lam", "ca lam", "task cong ty", "bao cao cong viec", "hop cong ty", "work"])) return "work";
+  if (includesAny(text, ["uong nuoc", "uong thuoc", "tap gym", "tap the duc", "chay bo", "yoga", "di kham", "water", "gym", "workout"])) return "health";
+  if (includesAny(text, ["thanh toan", "dong tien", "chuyen khoan", "tra tien", "dong hoc phi", "tra no", "pay", "bill"])) return "finance";
+  if (includesAny(text, ["di choi", "di an", "di cafe", "sinh nhat", "gap ban", "dinner", "coffee", "birthday"])) return "social";
+  if (includesAny(text, ["du an", "prototype", "design", "test user", "khao sat", "bao cao du an", "project"])) return "project";
 
   return "personal";
 }
@@ -686,39 +747,40 @@ function getCalendarOccurrences(tasks, startString, endString) {
   return sortTaskItemsByTime(occurrences);
 }
 
-function buildPriorityGroups(items) {
+function buildPriorityGroups(items, t) {
   return [
     {
       key: "urgent-important",
-      title: "Gấp & quan trọng",
-      description: "Nên làm trước",
+      title: t.board.priorityGroups["urgent-important"][0],
+      description: t.board.priorityGroups["urgent-important"][1],
       items: items.filter((item) => item.task.isUrgent && item.task.isImportant),
     },
     {
       key: "important-not-urgent",
-      title: "Quan trọng, chưa gấp",
-      description: "Lên kế hoạch sớm",
+      title: t.board.priorityGroups["important-not-urgent"][0],
+      description: t.board.priorityGroups["important-not-urgent"][1],
       items: items.filter((item) => !item.task.isUrgent && item.task.isImportant),
     },
     {
       key: "urgent-not-important",
-      title: "Gấp, ít quan trọng",
-      description: "Xử lý nhanh nếu còn thời gian",
+      title: t.board.priorityGroups["urgent-not-important"][0],
+      description: t.board.priorityGroups["urgent-not-important"][1],
       items: items.filter((item) => item.task.isUrgent && !item.task.isImportant),
     },
     {
       key: "not-urgent-not-important",
-      title: "Không gấp, không quá quan trọng",
-      description: "Làm sau hoặc cân nhắc bỏ bớt",
+      title: t.board.priorityGroups["not-urgent-not-important"][0],
+      description: t.board.priorityGroups["not-urgent-not-important"][1],
       items: items.filter((item) => !item.task.isUrgent && !item.task.isImportant),
     },
   ];
 }
 
-function buildCategoryGroups(items) {
-  return TASK_TYPES.map((type) => ({
-    ...type,
-    items: items.filter((item) => item.task.type === type.value),
+function buildCategoryGroups(items, t) {
+  return TASK_TYPE_KEYS.map((value) => ({
+    value,
+    label: t.taskTypes[value],
+    items: items.filter((item) => item.task.type === value),
   })).filter((group) => group.items.length > 0);
 }
 
@@ -731,14 +793,14 @@ function EmptyState({ title, description }) {
   );
 }
 
-function TaskCard({ item, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
+function TaskCard({ item, t, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
   const { task, date, time, isRepresentative } = item;
   const isFocusActive = activeFocusTaskId === task.id;
 
   return (
     <article className={`task-card type-${task.type} ${task.done ? "done" : ""} ${isFocusActive ? "focus-active" : ""}`}>
       <div className="task-left">
-        <label className="task-check" aria-label={task.done ? "Bỏ đánh dấu xong" : "Đánh dấu đã xong"}>
+        <label className="task-check" aria-label={task.done ? t.taskCard.unmarkDoneAria : t.taskCard.markDoneAria}>
           <input
             type="checkbox"
             checked={Boolean(task.done)}
@@ -748,30 +810,30 @@ function TaskCard({ item, onToggleDone, onStartFocus, onEditTask, onDeleteTask, 
 
         <div className="task-time-box">
           <strong>{time || task.startTime}</strong>
-          <span>{getDurationLabel(task)}</span>
+          <span>{getDurationLabel(task, t)}</span>
         </div>
       </div>
 
       <div className="task-content">
         <div className="task-title-row">
           <h4 className="task-title">{task.title}</h4>
-          {isFocusActive && <span className="focus-badge">Đang tập trung</span>}
-          {task.done && <span className="done-badge">Đã xong</span>}
+          {isFocusActive && <span className="focus-badge">{t.taskCard.focusing}</span>}
+          {task.done && <span className="done-badge">{t.taskCard.done}</span>}
         </div>
 
         <div className="task-meta">
-          <span>{formatDisplayDate(date || task.date)}</span>
-          <span>• {getTaskTypeLabel(task)}</span>
+          <span>{formatDisplayDate(date || task.date, t.locale)}</span>
+          <span>• {getTaskTypeLabel(task, t)}</span>
           {task.location && <span>• {task.location}</span>}
         </div>
 
         <div className="task-badges">
-          {task.isUrgent && <span className="urgent-badge">Gấp</span>}
-          {task.isImportant && <span className="important-badge">Quan trọng</span>}
+          {task.isUrgent && <span className="urgent-badge">{t.taskCard.urgent}</span>}
+          {task.isImportant && <span className="important-badge">{t.taskCard.important}</span>}
           {isRepresentative && task.repeatEnabled && (
-            <span className="repeat-badge">{getRepeatLabel(task)}</span>
+            <span className="repeat-badge">{getRepeatLabel(task, t)}</span>
           )}
-          <span className="soft-badge">Nhắc mỗi {task.focusInterval || 10} phút</span>
+          <span className="soft-badge">{t.taskCard.nudgeBadge(task.focusInterval || 10)}</span>
         </div>
       </div>
 
@@ -782,7 +844,7 @@ function TaskCard({ item, onToggleDone, onStartFocus, onEditTask, onDeleteTask, 
             type="button"
             onClick={() => onStartFocus(task.id)}
           >
-            {isFocusActive ? "Đang tập trung" : "Tập trung"}
+            {isFocusActive ? t.taskCard.focusing : t.taskCard.startFocus}
           </button>
         )}
 
@@ -791,13 +853,13 @@ function TaskCard({ item, onToggleDone, onStartFocus, onEditTask, onDeleteTask, 
           type="button"
           onClick={() => onEditTask(task.id)}
         >
-          Sửa
+          {t.taskCard.edit}
         </button>
 
         <button
           className="delete-task-button"
           type="button"
-          aria-label={`Xóa lịch ${task.title}`}
+          aria-label={task.title}
           onClick={() => onDeleteTask(task.id)}
         >
           ×
@@ -807,7 +869,7 @@ function TaskCard({ item, onToggleDone, onStartFocus, onEditTask, onDeleteTask, 
   );
 }
 
-function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
+function TaskView({ title, emptyTitle, emptyDescription, items, mode, t, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
   const heading = (
     <div className="section-heading compact">
       <h3>
@@ -822,15 +884,15 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
       <section className="task-section">
         {heading}
         <EmptyState
-          title={emptyTitle || "Chưa có công việc"}
-          description={emptyDescription || "Đổi bộ lọc thời gian hoặc nhập việc mới ở phía trên."}
+          title={emptyTitle}
+          description={emptyDescription}
         />
       </section>
     );
   }
 
   if (mode === "priority") {
-    const groups = buildPriorityGroups(items);
+    const groups = buildPriorityGroups(items, t);
 
     return (
       <section className="task-section">
@@ -849,6 +911,7 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
                     <TaskCard
                       key={item.id}
                       item={item}
+                      t={t}
                       onToggleDone={onToggleDone}
                       onStartFocus={onStartFocus}
                       onEditTask={onEditTask}
@@ -857,7 +920,7 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
                     />
                   ))
                 ) : (
-                  <p className="small-muted">Trống</p>
+                  <p className="small-muted">{t.board.emptySlot}</p>
                 )}
               </div>
             </div>
@@ -868,7 +931,7 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
   }
 
   if (mode === "category") {
-    const groups = buildCategoryGroups(items);
+    const groups = buildCategoryGroups(items, t);
 
     return (
       <section className="task-section">
@@ -885,6 +948,7 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
                   <TaskCard
                     key={item.id}
                     item={item}
+                    t={t}
                     onToggleDone={onToggleDone}
                     onStartFocus={onStartFocus}
                     onEditTask={onEditTask}
@@ -908,6 +972,7 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
           <TaskCard
             key={item.id}
             item={item}
+            t={t}
             onToggleDone={onToggleDone}
             onStartFocus={onStartFocus}
             onEditTask={onEditTask}
@@ -921,6 +986,15 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDo
 }
 
 function App() {
+  const [lang, setLang] = useState(() => {
+    try {
+      return localStorage.getItem(LANG_KEY) === "en" ? "en" : "vi";
+    } catch {
+      return "vi";
+    }
+  });
+  const t = TRANSLATIONS[lang];
+
   const [activePage, setActivePage] = useState("home");
   const [inputText, setInputText] = useState("");
   const [draftTask, setDraftTask] = useState(null);
@@ -928,7 +1002,7 @@ function App() {
   const [tasks, setTasks] = useState([]);
   const [feedbacks, setFeedbacks] = useState([]);
   const [feedbackForm, setFeedbackForm] = useState({ name: "", email: "", message: "" });
-  const [notificationStatus, setNotificationStatus] = useState("Chưa bật thông báo");
+  const [notificationState, setNotificationState] = useState("off");
   const [activeReminders, setActiveReminders] = useState([]);
   const [activeFocusSession, setActiveFocusSession] = useState(null);
   const [taskRangeMode, setTaskRangeMode] = useState("today");
@@ -937,6 +1011,31 @@ function App() {
   const [customRangeEnd, setCustomRangeEnd] = useState(formatDateLocal(new Date()));
   const [calendarView, setCalendarView] = useState("week");
   const [calendarDate, setCalendarDate] = useState(formatDateLocal(new Date()));
+  const [miniCalDate, setMiniCalDate] = useState(() => startOfMonth(new Date()));
+  const [visibleCalendarTypes, setVisibleCalendarTypes] = useState(() =>
+    Object.fromEntries(TASK_TYPE_KEYS.map((key) => [key, true]))
+  );
+  const timeGridScrollRef = useRef(null);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = t.docTitle;
+    try {
+      localStorage.setItem(LANG_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [lang, t.docTitle]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [activePage]);
+
+  useEffect(() => {
+    if (activePage === "calendar" && calendarView !== "month" && timeGridScrollRef.current) {
+      timeGridScrollRef.current.scrollTop = Math.round(5.65 * HOUR_ROW_HEIGHT);
+    }
+  }, [activePage, calendarView]);
 
   useEffect(() => {
     try {
@@ -1083,7 +1182,7 @@ function App() {
 
   function handleCreateDraft() {
     if (!inputText.trim()) {
-      alert("Bạn nhập một câu nhắc việc trước nhé.");
+      alert(t.creator.alertEmpty);
       return;
     }
 
@@ -1136,7 +1235,7 @@ function App() {
     const taskToDelete = tasks.find((task) => task.id === taskId);
     if (!taskToDelete) return;
 
-    const confirmed = window.confirm(`Bạn có chắc muốn xóa lịch "${taskToDelete.title}" không?`);
+    const confirmed = window.confirm(t.taskCard.confirmDelete(taskToDelete.title));
     if (!confirmed) return;
 
     setTasks((prev) => prev.filter((task) => task.id !== taskId));
@@ -1182,8 +1281,8 @@ function App() {
       {
         id: `focus-start-${task.id}-${now.getTime()}`,
         task,
-        label: "Đã bắt đầu phiên tập trung",
-        message: `Trong phiên này, PlanEase sẽ kéo bạn về lại việc chính mỗi ${task.focusInterval || 10} phút.`,
+        label: t.reminders.focusStarted,
+        message: t.reminders.focusStartedMsg(task.focusInterval || 10),
       },
       ...prev,
     ].slice(0, 6));
@@ -1193,38 +1292,37 @@ function App() {
     setActiveFocusSession(null);
   }
 
-
   async function requestNotificationPermission() {
     if (!("Notification" in window)) {
-      setNotificationStatus("Trình duyệt này chưa hỗ trợ thông báo.");
+      setNotificationState("unsupported");
       return;
     }
 
     const permission = await Notification.requestPermission();
 
     if (permission === "granted") {
-      setNotificationStatus("Đã bật thông báo");
-      new Notification("PlanEase đã sẵn sàng nhắc việc", {
-        body: "Bạn có thể bấm Test thông báo để kiểm tra thêm.",
+      setNotificationState("on");
+      new Notification("PlanEase", {
+        body: t.creator.notifyOn,
       });
     } else {
-      setNotificationStatus("Thông báo chưa được cho phép");
+      setNotificationState("denied");
     }
   }
 
   function testNotification() {
     if (!("Notification" in window)) {
-      alert("Trình duyệt này chưa hỗ trợ thông báo.");
+      alert(t.creator.notifyUnsupported);
       return;
     }
 
     if (Notification.permission !== "granted") {
-      alert("Bạn cần bấm 'Bật thông báo' và chọn Cho phép trước.");
+      alert(lang === "en" ? "Please click 'Enable alerts' and allow permission first." : "Bạn cần bấm 'Bật thông báo' và chọn Cho phép trước.");
       return;
     }
 
-    new Notification("Test thông báo PlanEase", {
-      body: "Nếu bạn thấy thông báo này là phần nhắc việc đang hoạt động.",
+    new Notification("PlanEase", {
+      body: lang === "en" ? "Notifications are working!" : "Thông báo nhắc việc đang hoạt động!",
     });
   }
 
@@ -1244,9 +1342,9 @@ function App() {
     setFeedbacks((prev) => [newFeedback, ...prev]);
     setFeedbackForm({ name: "", email: "", message: "" });
 
-    const subject = encodeURIComponent("Góp ý từ người dùng PlanEase");
+    const subject = encodeURIComponent(lang === "en" ? "PlanEase User Feedback" : "Góp ý từ người dùng PlanEase");
     const body = encodeURIComponent(
-      `Tên: ${feedbackForm.name}\nEmail: ${feedbackForm.email}\n\nNội dung góp ý:\n${feedbackForm.message}`
+      `${t.contact.nameLabel}: ${feedbackForm.name}\nEmail: ${feedbackForm.email}\n\n${t.contact.messageLabel}:\n${feedbackForm.message}`
     );
 
     window.location.href = `mailto:${OWNER_EMAIL}?subject=${subject}&body=${body}`;
@@ -1256,7 +1354,9 @@ function App() {
     const date = parseDateLocal(calendarDate);
 
     if (direction === "today") {
-      setCalendarDate(formatDateLocal(new Date()));
+      const now = new Date();
+      setCalendarDate(formatDateLocal(now));
+      setMiniCalDate(startOfMonth(now));
       return;
     }
 
@@ -1267,6 +1367,16 @@ function App() {
     if (calendarView === "month") date.setMonth(date.getMonth() + multiplier);
 
     setCalendarDate(formatDateLocal(date));
+    setMiniCalDate(startOfMonth(date));
+  }
+
+  function selectCalendarDate(dateStr) {
+    setCalendarDate(dateStr);
+    setMiniCalDate(startOfMonth(parseDateLocal(dateStr)));
+  }
+
+  function toggleCalendarType(typeKey) {
+    setVisibleCalendarTypes((prev) => ({ ...prev, [typeKey]: !prev[typeKey] }));
   }
 
   function getCalendarRange() {
@@ -1291,43 +1401,64 @@ function App() {
 
   function renderNav() {
     const pages = [
-      { key: "home", label: "Trang chính" },
-      { key: "calendar", label: "Lịch" },
-      { key: "guide", label: "Hướng dẫn" },
-      { key: "contact", label: "Liên hệ" },
+      { key: "home", label: t.nav.home },
+      { key: "calendar", label: t.nav.calendar },
+      { key: "guide", label: t.nav.guide },
+      { key: "contact", label: t.nav.contact },
     ];
 
     return (
-      <nav className="top-nav" aria-label="Điều hướng chính">
+      <nav className="top-nav" aria-label={t.nav.ariaLabel}>
         <button className="brand" type="button" onClick={() => setActivePage("home")}>
           <span className="brand-mark">P</span>
           <span>PlanEase</span>
         </button>
 
-        <div className="nav-links">
-          {pages.map((page) => (
+        <div className="nav-right">
+          <div className="nav-links">
+            {pages.map((page) => (
+              <button
+                key={page.key}
+                type="button"
+                className={activePage === page.key ? "active" : ""}
+                onClick={() => setActivePage(page.key)}
+              >
+                {page.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="lang-switch" role="group" aria-label="Language">
             <button
-              key={page.key}
               type="button"
-              className={activePage === page.key ? "active" : ""}
-              onClick={() => setActivePage(page.key)}
+              className={lang === "vi" ? "active" : ""}
+              onClick={() => setLang("vi")}
             >
-              {page.label}
+              VI
             </button>
-          ))}
+            <button
+              type="button"
+              className={lang === "en" ? "active" : ""}
+              onClick={() => setLang("en")}
+            >
+              EN
+            </button>
+          </div>
         </div>
       </nav>
     );
   }
 
   function renderHome() {
-    const samplePrompts = [
-      "9h tối mỗi ngày học tiếng Anh",
-      "Ngày kia nộp KLTN",
-      "Mỗi 30 phút uống nước",
-      "3h chiều họp nhóm ở thư viện",
-    ];
-    const isNotifyEnabled = notificationStatus === "Đã bật thông báo";
+    const isNotifyEnabled = notificationState === "on";
+    const notifyText =
+      notificationState === "on"
+        ? t.creator.notifyOn
+        : notificationState === "denied"
+          ? t.creator.notifyDenied
+          : notificationState === "unsupported"
+            ? t.creator.notifyUnsupported
+            : t.creator.notifyOff;
 
     return (
       <>
@@ -1339,24 +1470,22 @@ function App() {
 
           <header className="hero-top">
             <div className="hero-copy">
-              <h1>Gõ một câu. Ra ngay lịch làm việc.</h1>
-              <p>
-                Tự tách ngày giờ và nhắc định kỳ trong phiên làm việc để bạn luôn giữ đúng mạch.
-              </p>
+              <h1>{t.hero.title}</h1>
+              <p>{t.hero.subtitle}</p>
             </div>
 
-            <div className="hero-stats" aria-label="Thống kê nhanh">
+            <div className="hero-stats" aria-label={t.hero.statsAria}>
               <div className="hero-stat-item">
                 <strong>{todayActiveCount}</strong>
-                <span>Hôm nay</span>
+                <span>{t.hero.statToday}</span>
               </div>
               <div className="hero-stat-item">
                 <strong>{tasks.filter((task) => !task.done).length}</strong>
-                <span>Chưa xong</span>
+                <span>{t.hero.statPending}</span>
               </div>
               <div className="hero-stat-item">
                 <strong>{importantActiveCount}</strong>
-                <span>Quan trọng</span>
+                <span>{t.hero.statImportant}</span>
               </div>
             </div>
           </header>
@@ -1365,9 +1494,9 @@ function App() {
             <div className="card input-card">
               <div className="card-head">
                 <div>
-                  <span className="step-label">Bước 1</span>
-                  <h2>Nhập câu nhắc việc</h2>
-                  <p>Viết tự nhiên như nhắn tin. Bấm mẫu bên dưới để thử ngay.</p>
+                  <span className="step-label">{t.creator.step1}</span>
+                  <h2>{t.creator.inputTitle}</h2>
+                  <p>{t.creator.inputDesc}</p>
                 </div>
               </div>
 
@@ -1380,14 +1509,14 @@ function App() {
                     handleCreateDraft();
                   }
                 }}
-                placeholder="Ví dụ: Sáng mai ôn thi 2 tiếng ở thư viện"
+                placeholder={t.creator.placeholder}
                 rows={4}
               />
 
               <div className="sample-strip">
-                <span className="sample-label">Mẫu nhanh:</span>
+                <span className="sample-label">{t.creator.sampleLabel}</span>
                 <div className="example-chips">
-                  {samplePrompts.map((example) => (
+                  {t.creator.samples.map((example) => (
                     <button
                       key={example}
                       type="button"
@@ -1402,7 +1531,7 @@ function App() {
               <div className="input-footer">
                 <div className="button-row">
                   <button className="primary-button" type="button" onClick={handleCreateDraft}>
-                    Tạo lịch nháp
+                    {t.creator.createDraft}
                   </button>
                   {inputText && (
                     <button
@@ -1410,7 +1539,7 @@ function App() {
                       type="button"
                       onClick={() => setInputText("")}
                     >
-                      Xóa chữ
+                      {t.creator.clearText}
                     </button>
                   )}
                 </div>
@@ -1418,7 +1547,7 @@ function App() {
                 <div className="notify-bar">
                   <span className="notify-status">
                     <span className={isNotifyEnabled ? "notify-dot active" : "notify-dot"}></span>
-                    {notificationStatus}
+                    {notifyText}
                   </span>
                   <div className="notify-actions">
                     <button
@@ -1426,14 +1555,14 @@ function App() {
                       type="button"
                       onClick={requestNotificationPermission}
                     >
-                      Bật thông báo
+                      {t.creator.enableNotify}
                     </button>
                     <button
                       className="ghost-button compact-btn"
                       type="button"
                       onClick={testNotification}
                     >
-                      Thử
+                      {t.creator.testNotify}
                     </button>
                   </div>
                 </div>
@@ -1443,46 +1572,32 @@ function App() {
             <div className="card draft-card" id="draft-editor">
               <div className="card-head">
                 <div>
-                  <span className="step-label">{editingTaskId ? "Chỉnh sửa" : "Bước 2"}</span>
-                  <h2>{editingTaskId ? "Sửa lịch đã lưu" : "Kiểm tra & lưu lịch"}</h2>
-                  <p>
-                    {editingTaskId
-                      ? "Cập nhật thông tin rồi bấm Lưu thay đổi."
-                      : "Chỉnh nhanh trước khi lưu vào danh sách."}
-                  </p>
+                  <span className="step-label">{editingTaskId ? t.creator.editBadge : t.creator.step2}</span>
+                  <h2>{editingTaskId ? t.creator.editTitle : t.creator.draftTitle}</h2>
+                  <p>{editingTaskId ? t.creator.editDesc : t.creator.draftDesc}</p>
                 </div>
               </div>
 
               {!draftTask ? (
                 <div className="draft-empty">
                   <div>
-                    <h3>Bản nháp sẽ hiện ngay tại đây</h3>
-                    <p>PlanEase tự tách các trường chính để bạn kiểm tra trong 3 giây:</p>
+                    <h3>{t.creator.emptyTitle}</h3>
+                    <p>{t.creator.emptyDesc}</p>
                   </div>
 
                   <div className="extract-preview-grid">
-                    <div className="extract-pill">
-                      <span>Thời gian</span>
-                      <strong>Ngày & giờ bắt đầu</strong>
-                    </div>
-                    <div className="extract-pill">
-                      <span>Thời lượng</span>
-                      <strong>Phút / Giờ / Ngày</strong>
-                    </div>
-                    <div className="extract-pill">
-                      <span>Phân loại</span>
-                      <strong>Ưu tiên & địa điểm</strong>
-                    </div>
-                    <div className="extract-pill">
-                      <span>Tập trung</span>
-                      <strong>Nhắc lại theo chu kỳ</strong>
-                    </div>
+                    {t.creator.previewFields.map(([k, v]) => (
+                      <div className="extract-pill" key={k}>
+                        <span>{k}</span>
+                        <strong>{v}</strong>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ) : (
                 <div className="draft-form">
                   <label>
-                    Tên công việc
+                    {t.creator.fieldTitle}
                     <input
                       value={draftTask.title}
                       onChange={(event) => updateDraft("title", event.target.value)}
@@ -1491,7 +1606,7 @@ function App() {
 
                   <div className="form-grid two">
                     <label>
-                      Ngày
+                      {t.creator.fieldDate}
                       <input
                         type="date"
                         value={draftTask.date}
@@ -1499,7 +1614,7 @@ function App() {
                       />
                     </label>
                     <label>
-                      Giờ bắt đầu
+                      {t.creator.fieldTime}
                       <input
                         type="time"
                         value={draftTask.startTime}
@@ -1510,7 +1625,7 @@ function App() {
 
                   <div className="form-grid three">
                     <label>
-                      Thời lượng
+                      {t.creator.fieldDuration}
                       <input
                         type="number"
                         min="1"
@@ -1519,25 +1634,25 @@ function App() {
                       />
                     </label>
                     <label>
-                      Đơn vị
+                      {t.creator.fieldUnit}
                       <select
                         value={draftTask.durationUnit}
                         onChange={(event) => updateDraft("durationUnit", event.target.value)}
                       >
-                        <option value="minute">Phút</option>
-                        <option value="hour">Giờ</option>
-                        <option value="day">Ngày</option>
+                        <option value="minute">{t.unitOptions.minute}</option>
+                        <option value="hour">{t.unitOptions.hour}</option>
+                        <option value="day">{t.unitOptions.day}</option>
                       </select>
                     </label>
                     <label>
-                      Nhắc trước
+                      {t.creator.fieldRemind}
                       <select
                         value={draftTask.remindBefore}
                         onChange={(event) => updateDraft("remindBefore", Number(event.target.value))}
                       >
-                        {REMIND_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
+                        {REMIND_VALUES.map((val) => (
+                          <option key={val} value={val}>
+                            {t.remindOptions[val]}
                           </option>
                         ))}
                       </select>
@@ -1546,55 +1661,54 @@ function App() {
 
                   <div className="focus-setting-box">
                     <div>
-                      <strong>Nhắc giữ mạch tập trung</strong>
-                      <p>Kéo bạn về việc chính định kỳ khi chạy phiên tập trung.</p>
+                      <strong>{t.creator.focusBoxTitle}</strong>
+                      <p>{t.creator.focusBoxDesc}</p>
                     </div>
                     <select
-                      aria-label="Chu kỳ nhắc tập trung"
+                      aria-label={t.creator.focusBoxTitle}
                       value={draftTask.focusInterval}
                       onChange={(event) => updateDraft("focusInterval", Number(event.target.value))}
                     >
-                      <option value={3}>Mỗi 3 phút</option>
-                      <option value={5}>Mỗi 5 phút</option>
-                      <option value={10}>Mỗi 10 phút</option>
-                      <option value={15}>Mỗi 15 phút</option>
-                      <option value={20}>Mỗi 20 phút</option>
-                      <option value={30}>Mỗi 30 phút</option>
+                      {[3, 5, 10, 15, 20, 30].map((m) => (
+                        <option key={m} value={m}>
+                          {t.creator.focusEvery(m)}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
                   <div className="form-grid two">
                     <label>
-                      Loại việc
+                      {t.creator.fieldType}
                       <select
                         value={draftTask.type}
                         onChange={(event) => updateDraft("type", event.target.value)}
                       >
-                        {TASK_TYPES.map((type) => (
-                          <option key={type.value} value={type.value}>
-                            {type.label}
+                        {TASK_TYPE_KEYS.map((key) => (
+                          <option key={key} value={key}>
+                            {t.taskTypes[key]}
                           </option>
                         ))}
                       </select>
                     </label>
 
                     <label>
-                      Địa điểm
+                      {t.creator.fieldLocation}
                       <input
                         value={draftTask.location}
                         onChange={(event) => updateDraft("location", event.target.value)}
-                        placeholder="Thư viện, FTU, Zoom..."
+                        placeholder={t.creator.locationPlaceholder}
                       />
                     </label>
                   </div>
 
                   {draftTask.type === "custom" && (
                     <label>
-                      Tên loại tự nhập
+                      {t.creator.fieldCustomType}
                       <input
                         value={draftTask.customType}
                         onChange={(event) => updateDraft("customType", event.target.value)}
-                        placeholder="Ví dụ: CLB, thực tập, khóa luận"
+                        placeholder={t.creator.customTypePlaceholder}
                       />
                     </label>
                   )}
@@ -1606,7 +1720,7 @@ function App() {
                         checked={draftTask.isUrgent}
                         onChange={(event) => updateDraft("isUrgent", event.target.checked)}
                       />
-                      <span>Gấp</span>
+                      <span>{t.creator.urgent}</span>
                     </label>
                     <label className="checkbox-row">
                       <input
@@ -1614,7 +1728,7 @@ function App() {
                         checked={draftTask.isImportant}
                         onChange={(event) => updateDraft("isImportant", event.target.checked)}
                       />
-                      <span>Quan trọng</span>
+                      <span>{t.creator.important}</span>
                     </label>
                     <label className="checkbox-row">
                       <input
@@ -1622,14 +1736,14 @@ function App() {
                         checked={draftTask.repeatEnabled}
                         onChange={(event) => updateDraft("repeatEnabled", event.target.checked)}
                       />
-                      <span>Lặp định kỳ</span>
+                      <span>{t.creator.repeat}</span>
                     </label>
                   </div>
 
                   {draftTask.repeatEnabled && (
                     <div className="repeat-inline-grid form-grid two">
                       <label>
-                        Mỗi
+                        {t.creator.repeatEvery}
                         <input
                           type="number"
                           min="1"
@@ -1638,17 +1752,17 @@ function App() {
                         />
                       </label>
                       <label>
-                        Đơn vị lặp
+                        {t.creator.repeatUnit}
                         <select
                           value={draftTask.repeatUnit}
                           onChange={(event) => updateDraft("repeatUnit", event.target.value)}
                         >
-                          <option value="minute">Phút</option>
-                          <option value="hour">Giờ</option>
-                          <option value="day">Ngày</option>
-                          <option value="week">Tuần</option>
-                          <option value="month">Tháng</option>
-                          <option value="year">Năm</option>
+                          <option value="minute">{t.unitOptions.minute}</option>
+                          <option value="hour">{t.unitOptions.hour}</option>
+                          <option value="day">{t.unitOptions.day}</option>
+                          <option value="week">{t.unitOptions.week}</option>
+                          <option value="month">{t.unitOptions.month}</option>
+                          <option value="year">{t.unitOptions.year}</option>
                         </select>
                       </label>
                     </div>
@@ -1656,10 +1770,10 @@ function App() {
 
                   <div className="button-row">
                     <button className="primary-button" type="button" onClick={saveDraft}>
-                      {editingTaskId ? "Lưu thay đổi" : "Xác nhận & lưu"}
+                      {editingTaskId ? t.creator.saveEdit : t.creator.saveNew}
                     </button>
                     <button className="ghost-button" type="button" onClick={cancelDraft}>
-                      Hủy
+                      {t.creator.cancel}
                     </button>
                   </div>
                 </div>
@@ -1671,22 +1785,16 @@ function App() {
         <section className="card task-board">
           <div className="section-heading">
             <div>
-              <h2>Danh sách việc</h2>
-              <p>Lọc theo thời gian hoặc đổi cách sắp xếp để ưu tiên việc quan trọng.</p>
+              <h2>{t.board.title}</h2>
+              <p>{t.board.subtitle}</p>
             </div>
           </div>
 
           <div className="task-toolbar">
             <div>
-              <span className="toolbar-label">Thời gian</span>
+              <span className="toolbar-label">{t.board.rangeLabel}</span>
               <div className="segmented-control">
-                {[
-                  ["today", "Hôm nay"],
-                  ["week", "Tuần này"],
-                  ["month", "Tháng này"],
-                  ["all", "Tất cả"],
-                  ["custom", "Tùy chọn"],
-                ].map(([value, label]) => (
+                {t.board.ranges.map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
@@ -1700,13 +1808,9 @@ function App() {
             </div>
 
             <div>
-              <span className="toolbar-label">Hiển thị</span>
+              <span className="toolbar-label">{t.board.viewLabel}</span>
               <div className="segmented-control">
-                {[
-                  ["time", "Thời gian"],
-                  ["priority", "Ưu tiên"],
-                  ["category", "Nhóm việc"],
-                ].map(([value, label]) => (
+                {t.board.views.map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
@@ -1723,7 +1827,7 @@ function App() {
           {taskRangeMode === "custom" && (
             <div className="custom-range-row">
               <label>
-                Từ ngày
+                {t.board.fromDate}
                 <input
                   type="date"
                   value={customRangeStart}
@@ -1731,7 +1835,7 @@ function App() {
                 />
               </label>
               <label>
-                Đến ngày
+                {t.board.toDate}
                 <input
                   type="date"
                   value={customRangeEnd}
@@ -1742,11 +1846,12 @@ function App() {
           )}
 
           <TaskView
-            title="Cần làm"
-            emptyTitle="Không có việc nào cần làm"
-            emptyDescription="Thử đổi khoảng thời gian hoặc tạo nhanh một lịch mới ở phía trên."
+            title={t.board.todoTitle}
+            emptyTitle={t.board.todoEmptyTitle}
+            emptyDescription={t.board.todoEmptyDesc}
             items={activeListItems}
             mode={taskViewMode}
+            t={t}
             onToggleDone={toggleTaskDone}
             onStartFocus={startFocusSession}
             onEditTask={startEditTask}
@@ -1755,11 +1860,12 @@ function App() {
           />
 
           <TaskView
-            title="Đã hoàn thành"
-            emptyTitle="Chưa có việc hoàn thành"
-            emptyDescription="Tick vào ô bên trái thẻ công việc để chuyển xuống đây."
+            title={t.board.doneTitle}
+            emptyTitle={t.board.doneEmptyTitle}
+            emptyDescription={t.board.doneEmptyDesc}
             items={doneListItems}
             mode={taskViewMode}
+            t={t}
             onToggleDone={toggleTaskDone}
             onStartFocus={startFocusSession}
             onEditTask={startEditTask}
@@ -1772,69 +1878,42 @@ function App() {
   }
 
   function renderGuide() {
-    const examples = [
-      "Sáng mai ôn thi trong 2 tiếng",
-      "9h tối mỗi ngày học tiếng Anh",
-      "Ngày kia nộp KLTN",
-      "Mỗi 30 phút uống nước",
-      "3h chiều họp nhóm ở thư viện",
-      "Tuần sau làm prototype dự án",
-    ];
-
     return (
       <section className="guide-page">
         <div className="guide-hero card">
           <div>
-            <span className="step-label">Hướng dẫn nhanh</span>
-            <h1>Dùng PlanEase trong 30 giây</h1>
-            <p>
-              Tạo lịch bằng câu nói tự nhiên và bật phiên tập trung để luôn quay lại đúng việc chính.
-            </p>
+            <span className="step-label">{t.guide.kicker}</span>
+            <h1>{t.guide.title}</h1>
+            <p>{t.guide.subtitle}</p>
           </div>
           <button
             className="primary-button"
             type="button"
             onClick={() => setActivePage("home")}
           >
-            Tạo lịch ngay
+            {t.guide.cta}
           </button>
         </div>
 
         <div className="flow-grid">
-          <article className="flow-step">
-            <span className="flow-num">1</span>
-            <h3>Gõ tự nhiên</h3>
-            <p>Nhập việc cần làm kèm giờ, ngày hoặc chu kỳ lặp vào ô Bước 1.</p>
-          </article>
-
-          <article className="flow-step">
-            <span className="flow-num">2</span>
-            <h3>Duyệt lịch nháp</h3>
-            <p>Kiểm tra nhanh các trường tự tách ở Bước 2 rồi bấm Xác nhận & lưu.</p>
-          </article>
-
-          <article className="flow-step">
-            <span className="flow-num">3</span>
-            <h3>Bật tập trung</h3>
-            <p>Bấm “Tập trung” trên thẻ việc để nhận nhắc lại mỗi 3–30 phút.</p>
-          </article>
-
-          <article className="flow-step">
-            <span className="flow-num">4</span>
-            <h3>Đánh dấu xong</h3>
-            <p>Tick hoàn thành khi xong việc để danh sách luôn gọn gàng.</p>
-          </article>
+          {t.guide.steps.map(([num, heading, desc]) => (
+            <article className="flow-step" key={num}>
+              <span className="flow-num">{num}</span>
+              <h3>{heading}</h3>
+              <p>{desc}</p>
+            </article>
+          ))}
         </div>
 
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>Thử bấm một mẫu câu</h2>
-              <p>Bấm bất kỳ câu nào bên dưới để tự điền và mở sẵn bản nháp ở Trang chính.</p>
+              <h2>{t.guide.tryTitle}</h2>
+              <p>{t.guide.tryDesc}</p>
             </div>
           </div>
           <div className="guide-example-grid">
-            {examples.map((example) => (
+            {t.guide.examples.map((example) => (
               <button
                 key={example}
                 type="button"
@@ -1850,47 +1929,19 @@ function App() {
         </div>
 
         <div className="guide-tips-grid">
-          <article className="tip-card">
-            <h3>Xem theo Lịch & Lặp định kỳ</h3>
-            <p>
-              Tab Lịch hiển thị toàn bộ lần lặp theo ngày, tuần hoặc tháng. Ở Trang chính, mỗi việc
-              lặp chỉ hiện một thẻ đại diện để tránh rối mắt.
-            </p>
-          </article>
-
-          <article className="tip-card">
-            <h3>Lọc & Sắp xếp ưu tiên</h3>
-            <p>
-              Chuyển nhanh giữa xem theo Thời gian, Ma trận ưu tiên (Gấp / Quan trọng) hoặc theo
-              Nhóm việc để biết nên làm gì trước.
-            </p>
-          </article>
-
-          <article className="tip-card">
-            <h3>Bật thông báo trình duyệt</h3>
-            <p>
-              Bấm “Bật thông báo” → chọn Cho phép → bấm “Thử”. Giữ tab PlanEase mở để nhận nhắc
-              tập trung đúng chu kỳ.
-            </p>
-          </article>
-
-          <article className="tip-card">
-            <h3>Đóng khung nhắc trong web</h3>
-            <p>
-              Bấm dấu × trên thẻ thông báo ở góc dưới để ẩn khung nhắc. Thao tác này không xóa
-              công việc khỏi lịch của bạn.
-            </p>
-          </article>
+          {t.guide.tips.map(([heading, body]) => (
+            <article className="tip-card" key={heading}>
+              <h3>{heading}</h3>
+              <p>{body}</p>
+            </article>
+          ))}
         </div>
 
         <div className="important-note-card">
           <div className="note-icon">!</div>
           <div>
-            <h2>Lưu ý lưu trữ (Bản demo)</h2>
-            <p>
-              Dữ liệu được lưu trực tiếp trên trình duyệt hiện tại (chưa đồng bộ giữa các thiết bị).
-              Hãy dùng cố định một trình duyệt và không xóa dữ liệu trang web nếu bạn muốn giữ lịch.
-            </p>
+            <h2>{t.guide.noteTitle}</h2>
+            <p>{t.guide.noteBody}</p>
           </div>
         </div>
       </section>
@@ -1898,51 +1949,100 @@ function App() {
   }
 
   function renderCalendar() {
-    const { start, end } = getCalendarRange();
-    const occurrences = getCalendarOccurrences(tasks, start, end);
     const date = parseDateLocal(calendarDate);
     const todayString = formatDateLocal(new Date());
+    const now = new Date();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const gmtLabel = getLocalGmtLabel();
+    const weekNumber = getISOWeekNumber(date);
 
-    const periodLabel =
-      calendarView === "day"
-        ? formatDisplayDate(calendarDate)
-        : calendarView === "week"
-          ? `Tuần ${formatShortDate(start)} – ${formatShortDate(end)}`
-          : `Tháng ${date.getMonth() + 1}, ${date.getFullYear()}`;
+    const monthMatrix = getCalendarMonthMatrix(date.getFullYear(), date.getMonth());
+    const miniMatrix = getCalendarMonthMatrix(miniCalDate.getFullYear(), miniCalDate.getMonth());
 
-    const days =
+    const range =
+      calendarView === "month"
+        ? { start: monthMatrix[0].dateStr, end: monthMatrix[monthMatrix.length - 1].dateStr }
+        : getCalendarRange();
+
+    const visibleTasks = tasks.filter((task) => visibleCalendarTypes[task.type] !== false);
+    const occurrences = getCalendarOccurrences(visibleTasks, range.start, range.end);
+
+    const periodTitle = t.calendar.monthFormat(date.getMonth() + 1, date.getFullYear());
+    const miniTitle = t.calendar.monthFormat(miniCalDate.getMonth() + 1, miniCalDate.getFullYear());
+
+    const timeGridDays =
       calendarView === "day"
         ? [formatDateLocal(date)]
-        : calendarView === "week"
-          ? Array.from({ length: 7 }, (_, index) => formatDateLocal(addDays(startOfWeek(date), index)))
-          : Array.from({ length: endOfMonth(date).getDate() }, (_, index) =>
-              formatDateLocal(new Date(date.getFullYear(), date.getMonth(), index + 1))
-            );
+        : Array.from({ length: 7 }, (_, idx) => formatDateLocal(addDays(startOfWeek(date), idx)));
+
+    const sidebarCategories = [
+      "study",
+      "deadline",
+      "appointment",
+      "work",
+      "health",
+      "project",
+      "social",
+      "personal",
+    ];
 
     return (
-      <section className="calendar-page card">
-        <div className="calendar-header">
-          <div>
-            <span className="step-label">Lịch trình</span>
-            <h1>{periodLabel}</h1>
-            <p>Hiển thị toàn bộ công việc và các lịch lặp lại trong khoảng đang chọn.</p>
-          </div>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={() => setActivePage("home")}
-          >
-            + Thêm lịch
-          </button>
-        </div>
+      <section className="gcal-shell">
+        <div className="gcal-topbar">
+          <div className="gcal-topbar-left">
+            <button
+              className="gcal-create-btn"
+              type="button"
+              onClick={() => {
+                setActivePage("home");
+                window.requestAnimationFrame(() => {
+                  document.getElementById("task-input")?.focus();
+                });
+              }}
+            >
+              <span className="gcal-create-plus">+</span>
+              <span>{t.calendar.create}</span>
+            </button>
 
-        <div className="calendar-controls">
+            <button
+              className="gcal-today-btn"
+              type="button"
+              onClick={() => changeCalendar("today")}
+            >
+              {t.calendar.today}
+            </button>
+
+            <div className="gcal-arrows">
+              <button
+                className="gcal-icon-btn"
+                type="button"
+                aria-label="Previous"
+                onClick={() => changeCalendar("prev")}
+              >
+                ‹
+              </button>
+              <button
+                className="gcal-icon-btn"
+                type="button"
+                aria-label="Next"
+                onClick={() => changeCalendar("next")}
+              >
+                ›
+              </button>
+            </div>
+
+            <div className="gcal-title-group">
+              <h1>{periodTitle}</h1>
+              {calendarView !== "month" && (
+                <span className="gcal-week-badge">
+                  {t.calendar.weekPrefix} {weekNumber}
+                </span>
+              )}
+            </div>
+          </div>
+
           <div className="segmented-control">
-            {[
-              ["day", "Ngày"],
-              ["week", "Tuần"],
-              ["month", "Tháng"],
-            ].map(([value, label]) => (
+            {t.calendar.views.map(([value, label]) => (
               <button
                 key={value}
                 type="button"
@@ -1953,52 +2053,224 @@ function App() {
               </button>
             ))}
           </div>
-
-          <div className="calendar-nav">
-            <button className="ghost-button compact-btn" type="button" onClick={() => changeCalendar("prev")}>
-              ← Trước
-            </button>
-            <button className="secondary-button compact-btn" type="button" onClick={() => changeCalendar("today")}>
-              Hôm nay
-            </button>
-            <button className="ghost-button compact-btn" type="button" onClick={() => changeCalendar("next")}>
-              Sau →
-            </button>
-          </div>
         </div>
 
-        <div className={`calendar-grid ${calendarView}`}>
-          {days.map((day, index) => {
-            const dayItems = occurrences.filter((item) => item.date === day);
-            const weekdayIndex = (parseDateLocal(day).getDay() + 6) % 7;
-            const dayLabel = calendarView === "week" ? WEEKDAY_LABELS[index] : WEEKDAY_LABELS[weekdayIndex];
-            const isToday = day === todayString;
-
-            return (
-              <div className={`calendar-day-card ${isToday ? "is-today" : ""}`} key={day}>
-                <div className="calendar-day-head">
-                  <strong>{isToday ? `${dayLabel} • Hôm nay` : dayLabel}</strong>
-                  <span>{formatShortDate(day)}</span>
-                </div>
-
-                <div className="calendar-items">
-                  {dayItems.length ? (
-                    dayItems.slice(0, 6).map((item) => (
-                      <div className={`calendar-item type-${item.task.type}`} key={item.id}>
-                        <span>{item.time || item.task.startTime}</span>
-                        <strong>{item.task.title}</strong>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="small-muted">Trống</p>
-                  )}
-                  {dayItems.length > 6 && (
-                    <p className="small-muted">+{dayItems.length - 6} việc khác</p>
-                  )}
+        <div className="gcal-body">
+          <aside className="gcal-sidebar">
+            <div className="mini-cal">
+              <div className="mini-cal-head">
+                <strong>{miniTitle}</strong>
+                <div className="gcal-arrows">
+                  <button
+                    className="gcal-icon-btn"
+                    type="button"
+                    aria-label="Previous month"
+                    onClick={() => setMiniCalDate((prev) => addMonths(prev, -1))}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    className="gcal-icon-btn"
+                    type="button"
+                    aria-label="Next month"
+                    onClick={() => setMiniCalDate((prev) => addMonths(prev, 1))}
+                  >
+                    ›
+                  </button>
                 </div>
               </div>
-            );
-          })}
+
+              <div className="mini-cal-weekdays">
+                {t.weekdaysMini.map((label, idx) => (
+                  <span key={`${label}-${idx}`}>{label}</span>
+                ))}
+              </div>
+
+              <div className="mini-cal-grid">
+                {miniMatrix.map((cell) => {
+                  const isToday = cell.dateStr === todayString;
+                  const isSelected = cell.dateStr === calendarDate;
+                  return (
+                    <button
+                      key={cell.dateStr}
+                      type="button"
+                      className={`mini-cal-day ${!cell.inMonth ? "outside" : ""} ${isSelected && !isToday ? "selected" : ""} ${isToday ? "today" : ""}`}
+                      onClick={() => selectCalendarDate(cell.dateStr)}
+                    >
+                      {cell.dayNum}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="gcal-calendars">
+              <div className="gcal-calendars-head">
+                <h3>{t.calendar.myCalendars}</h3>
+              </div>
+              <div className="gcal-cal-list">
+                {sidebarCategories.map((typeKey) => (
+                  <label className="gcal-cal-item" key={typeKey}>
+                    <input
+                      type="checkbox"
+                      checked={visibleCalendarTypes[typeKey] !== false}
+                      style={{ accentColor: TYPE_COLORS[typeKey] }}
+                      onChange={() => toggleCalendarType(typeKey)}
+                    />
+                    <span>{t.taskTypes[typeKey]}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </aside>
+
+          <div className="gcal-main">
+            {calendarView === "month" ? (
+              <div className="gcal-month">
+                <div className="gcal-month-weekdays">
+                  {t.weekdaysShort.map((wd) => (
+                    <span key={wd}>{wd}</span>
+                  ))}
+                </div>
+
+                <div className="gcal-month-grid">
+                  {monthMatrix.map((cell) => {
+                    const dayItems = occurrences.filter((item) => item.date === cell.dateStr);
+                    const isToday = cell.dateStr === todayString;
+
+                    return (
+                      <div
+                        className={`gcal-month-cell ${!cell.inMonth ? "outside" : ""} ${isToday ? "is-today" : ""}`}
+                        key={cell.dateStr}
+                      >
+                        <div className="gcal-month-num">{cell.dayNum}</div>
+                        <div className="gcal-month-events">
+                          {dayItems.slice(0, 3).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="gcal-month-pill"
+                              style={{ background: TYPE_COLORS[item.task.type] || "#3f51b5" }}
+                              title={t.calendar.clickToEdit}
+                              onClick={() => startEditTask(item.task.id)}
+                            >
+                              <span>{item.time || item.task.startTime}</span>
+                              <strong>{item.task.title}</strong>
+                            </button>
+                          ))}
+                          {dayItems.length > 3 && (
+                            <span className="gcal-month-more">
+                              {t.calendar.moreCount(dayItems.length - 3)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="gcal-time-scroll" ref={timeGridScrollRef}>
+                <div className={`gcal-grid-header ${calendarView}`}>
+                  <div className="gcal-gmt">{gmtLabel}</div>
+                  {timeGridDays.map((dayStr) => {
+                    const d = parseDateLocal(dayStr);
+                    const wdIdx = (d.getDay() + 6) % 7;
+                    const isToday = dayStr === todayString;
+
+                    return (
+                      <div
+                        className={`gcal-day-col-head ${isToday ? "is-today" : ""}`}
+                        key={dayStr}
+                      >
+                        <span>{t.weekdaysShort[wdIdx]}</span>
+                        <div className="gcal-day-num">{d.getDate()}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className={`gcal-time-grid ${calendarView}`}
+                  style={{ height: `${24 * HOUR_ROW_HEIGHT}px` }}
+                >
+                  <div className="gcal-time-gutter">
+                    {HOURS_24.map((hour) => (
+                      <span
+                        key={hour}
+                        className="gcal-hour-label"
+                        style={{ top: `${hour * HOUR_ROW_HEIGHT}px` }}
+                      >
+                        {formatHourLabel(hour, lang)}
+                      </span>
+                    ))}
+                  </div>
+
+                  {timeGridDays.map((dayStr) => {
+                    const dayItems = occurrences.filter((item) => item.date === dayStr);
+                    const isToday = dayStr === todayString;
+
+                    return (
+                      <div className="gcal-day-column" key={dayStr}>
+                        {HOURS_24.map((hour) => (
+                          <div className="gcal-hour-slot" key={hour} />
+                        ))}
+
+                        {isToday && (
+                          <div
+                            className="gcal-now-line"
+                            style={{ top: `${(nowMinutes / 60) * HOUR_ROW_HEIGHT}px` }}
+                          />
+                        )}
+
+                        {dayItems.map((item) => {
+                          const startMin = timeToMinutes(item.time || item.task.startTime);
+                          const durMin = Math.min(getDurationInMinutes(item.task), 24 * 60 - startMin);
+                          const topPx = (startMin / 60) * HOUR_ROW_HEIGHT;
+                          const heightPx = Math.max((durMin / 60) * HOUR_ROW_HEIGHT - 3, 28);
+                          const bgColor = TYPE_COLORS[item.task.type] || "#3f51b5";
+                          const timeRangeText = formatEventTimeRange(
+                            item.time || item.task.startTime,
+                            durMin,
+                            lang
+                          );
+
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="gcal-event"
+                              style={{
+                                top: `${topPx}px`,
+                                height: `${heightPx}px`,
+                                background: bgColor,
+                              }}
+                              title={t.calendar.clickToEdit}
+                              onClick={() => startEditTask(item.task.id)}
+                            >
+                              <strong>{item.task.title}</strong>
+                              {heightPx >= 40 && heightPx < 60 && (
+                                <span>
+                                  {timeRangeText}
+                                  {item.task.location ? ` • ${item.task.location}` : ""}
+                                </span>
+                              )}
+                              {heightPx >= 60 && (
+                                <>
+                                  <span>{timeRangeText}</span>
+                                  {item.task.location && <span>{item.task.location}</span>}
+                                </>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </section>
     );
@@ -2009,11 +2281,9 @@ function App() {
       <section className="contact-page">
         <div className="contact-layout">
           <div className="card contact-intro">
-            <span className="step-label">Liên hệ</span>
-            <h1>Góp ý để PlanEase tốt hơn</h1>
-            <p>
-              Phản hồi của bạn sẽ được lưu lại trong bản demo và mở sẵn email gửi về nhóm phát triển.
-            </p>
+            <span className="step-label">{t.contact.kicker}</span>
+            <h1>{t.contact.title}</h1>
+            <p>{t.contact.subtitle}</p>
             <a className="email-pill" href={`mailto:${OWNER_EMAIL}`}>
               {OWNER_EMAIL}
             </a>
@@ -2022,41 +2292,41 @@ function App() {
           <form className="card contact-form" onSubmit={handleFeedbackSubmit}>
             <div className="form-grid two">
               <label>
-                Tên của bạn
+                {t.contact.nameLabel}
                 <input
                   required
                   value={feedbackForm.name}
                   onChange={(event) => setFeedbackForm((prev) => ({ ...prev, name: event.target.value }))}
-                  placeholder="Nguyễn Văn A"
+                  placeholder={t.contact.namePlaceholder}
                 />
               </label>
 
               <label>
-                Email
+                {t.contact.emailLabel}
                 <input
                   type="email"
                   required
                   value={feedbackForm.email}
                   onChange={(event) => setFeedbackForm((prev) => ({ ...prev, email: event.target.value }))}
-                  placeholder="email@example.com"
+                  placeholder={t.contact.emailPlaceholder}
                 />
               </label>
             </div>
 
             <label>
-              Nội dung góp ý
+              {t.contact.messageLabel}
               <textarea
                 required
                 rows={5}
                 value={feedbackForm.message}
                 onChange={(event) => setFeedbackForm((prev) => ({ ...prev, message: event.target.value }))}
-                placeholder="Bạn muốn PlanEase cải thiện điều gì?"
+                placeholder={t.contact.messagePlaceholder}
               />
             </label>
 
             <div className="button-row">
               <button className="primary-button" type="submit">
-                Gửi góp ý
+                {t.contact.submit}
               </button>
             </div>
           </form>
@@ -2065,7 +2335,7 @@ function App() {
         <div className="card feedback-history">
           <div className="section-heading compact">
             <h3>
-              Góp ý đã gửi
+              {t.contact.historyTitle}
               <span className="section-count">{feedbacks.length}</span>
             </h3>
           </div>
@@ -2084,8 +2354,8 @@ function App() {
             </div>
           ) : (
             <EmptyState
-              title="Chưa có góp ý nào"
-              description="Các góp ý bạn gửi trong bản demo sẽ hiển thị tại đây."
+              title={t.contact.emptyTitle}
+              description={t.contact.emptyDesc}
             />
           )}
         </div>
@@ -2109,18 +2379,21 @@ function App() {
       {hasFocusDock && (
         <div className="focus-dock">
           <div>
-            <span className="focus-dock-label">Đang tập trung</span>
+            <span className="focus-dock-label">{t.focusDock.label}</span>
             <h3>{activeFocusTask.title}</h3>
             <p>
-              Đến {formatClockFromDate(activeFocusSession.endAt)} • nhắc mỗi {activeFocusSession.intervalMinutes} phút
+              {t.focusDock.until(
+                formatClockFromDate(activeFocusSession.endAt),
+                activeFocusSession.intervalMinutes
+              )}
             </p>
           </div>
           <div className="focus-dock-actions">
             <button className="secondary-button" type="button" onClick={stopFocusSession}>
-              Tạm dừng
+              {t.focusDock.pause}
             </button>
             <button className="primary-button" type="button" onClick={() => toggleTaskDone(activeFocusTask.id)}>
-              Hoàn thành
+              {t.focusDock.complete}
             </button>
           </div>
         </div>
@@ -2134,14 +2407,15 @@ function App() {
                 className="reminder-close"
                 type="button"
                 onClick={() => dismissReminder(reminder.id)}
-                aria-label="Đóng thông báo"
+                aria-label={t.reminders.closeAria}
               >
                 ×
               </button>
-              <strong>{reminder.label || "Nhắc việc"}</strong>
+              <strong>{reminder.label || t.reminders.defaultLabel}</strong>
               <h4>{reminder.task.title}</h4>
               <p>
-                {reminder.message || `${reminder.task.startTime} • ${formatDisplayDate(reminder.task.date)}`}
+                {reminder.message ||
+                  `${reminder.task.startTime} • ${formatDisplayDate(reminder.task.date, t.locale)}`}
               </p>
             </div>
           ))}
