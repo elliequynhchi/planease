@@ -3,6 +3,7 @@ import "./App.css";
 import { TRANSLATIONS } from "./i18n";
 import ProjectsView from "./ProjectsView";
 import { getDescendantIds } from "./projectUtils";
+import { getProjectOptions, parseDateFromText, parseTaskWithAI } from "./taskParser";
 
 const STORAGE_KEY = "planease_tasks";
 const NOTIFIED_KEY = "planease_notified_tasks";
@@ -242,6 +243,7 @@ function normalizeStoredTask(task) {
     title: task.title || "Công việc chưa đặt tên",
     notes: task.notes || "",
     date: task.date || formatDateLocal(new Date()),
+    endDate: task.endDate || "",
     startTime: task.startTime || "08:00",
     durationValue: Number(task.durationValue || 1),
     durationUnit: task.durationUnit || "hour",
@@ -249,6 +251,7 @@ function normalizeStoredTask(task) {
     remindBefore: Number(task.remindBefore ?? 10),
     focusReminderEnabled: task.focusReminderEnabled !== false,
     focusInterval: Number(task.focusInterval || 10),
+    focusSessionMinutes: Number(task.focusSessionMinutes || 0),
     repeatEnabled: Boolean(task.repeatEnabled),
     repeatEvery: Number(task.repeatEvery || 1),
     repeatUnit: task.repeatUnit || "day",
@@ -260,363 +263,6 @@ function normalizeStoredTask(task) {
     isImportant: Boolean(task.isImportant),
     attachments: Array.isArray(task.attachments) ? task.attachments : [],
     createdAt: task.createdAt || new Date().toISOString(),
-  };
-}
-
-function getNextWeekdayDate(baseDate, targetDay, forceNextWeek = false) {
-  const current = baseDate.getDay() === 0 ? 7 : baseDate.getDay();
-  let diff = targetDay - current;
-  if (diff < 0 || diff === 0 || forceNextWeek) diff += 7;
-  return addDays(baseDate, diff);
-}
-
-function parseDateFromText(originalText) {
-  const today = new Date();
-  const text = stripVietnamese(originalText);
-  let date = new Date(today);
-
-  const explicitDate = text.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{4}))?\b/);
-  if (explicitDate) {
-    const day = Number(explicitDate[1]);
-    const month = Number(explicitDate[2]);
-    const year = explicitDate[3] ? Number(explicitDate[3]) : today.getFullYear();
-    return formatDateLocal(new Date(year, month - 1, day));
-  }
-
-  const vietnameseDate = text.match(/ngay\s+(\d{1,2})\s+thang\s+(\d{1,2})(?:\s+nam\s+(\d{4}))?/);
-  if (vietnameseDate) {
-    const day = Number(vietnameseDate[1]);
-    const month = Number(vietnameseDate[2]);
-    const year = vietnameseDate[3] ? Number(vietnameseDate[3]) : today.getFullYear();
-    return formatDateLocal(new Date(year, month - 1, day));
-  }
-
-  const afterDays = text.match(/(?:sau\s+)?(\d+)\s+ngay\s+(?:nua)?/);
-  if (afterDays) return formatDateLocal(addDays(today, Number(afterDays[1])));
-
-  const afterWeeks = text.match(/(?:sau\s+)?(\d+)\s+tuan\s+(?:nua)?/);
-  if (afterWeeks) return formatDateLocal(addDays(today, Number(afterWeeks[1]) * 7));
-
-  const afterMonths = text.match(/(?:sau\s+)?(\d+)\s+thang\s+(?:nua)?/);
-  if (afterMonths) return formatDateLocal(addMonths(today, Number(afterMonths[1])));
-
-  if (text.includes("ngay kia") || text.includes("ngay mot")) {
-    return formatDateLocal(addDays(today, 2));
-  }
-
-  if (text.includes("mai") || text.includes("ngay mai") || text.includes("tomorrow")) {
-    return formatDateLocal(addDays(today, 1));
-  }
-
-  if (text.includes("hom nay") || text.includes("toi nay") || text.includes("sang nay") || text.includes("chieu nay") || text.includes("today") || text.includes("tonight")) {
-    return formatDateLocal(today);
-  }
-
-  if (text.includes("dau tuan sau")) return formatDateLocal(startOfWeek(addDays(today, 7)));
-  if (text.includes("giua tuan sau")) return formatDateLocal(addDays(startOfWeek(addDays(today, 7)), 2));
-  if (text.includes("cuoi tuan sau")) return formatDateLocal(addDays(startOfWeek(addDays(today, 7)), 5));
-  if (text.includes("cuoi tuan") || text.includes("weekend")) return formatDateLocal(addDays(startOfWeek(today), 5));
-  if (text.includes("tuan sau") || text.includes("tuan toi") || text.includes("next week")) return formatDateLocal(addDays(today, 7));
-
-  if (text.includes("dau thang sau")) return formatDateLocal(new Date(today.getFullYear(), today.getMonth() + 1, 1));
-  if (text.includes("cuoi thang sau")) return formatDateLocal(new Date(today.getFullYear(), today.getMonth() + 2, 0));
-  if (text.includes("cuoi thang")) return formatDateLocal(new Date(today.getFullYear(), today.getMonth() + 1, 0));
-
-  const weekdays = [
-    { keys: ["thu hai", "t2", "monday"], value: 1 },
-    { keys: ["thu ba", "t3", "tuesday"], value: 2 },
-    { keys: ["thu tu", "t4", "wednesday"], value: 3 },
-    { keys: ["thu nam", "t5", "thursday"], value: 4 },
-    { keys: ["thu sau", "t6", "friday"], value: 5 },
-    { keys: ["thu bay", "t7", "saturday"], value: 6 },
-    { keys: ["chu nhat", "cn", "sunday"], value: 7 },
-  ];
-
-  const matchedWeekday = weekdays.find((day) => day.keys.some((key) => text.includes(key)));
-  if (matchedWeekday) {
-    return formatDateLocal(getNextWeekdayDate(today, matchedWeekday.value, text.includes("tuan sau") || text.includes("next week")));
-  }
-
-  return formatDateLocal(date);
-}
-
-function parseTimeFromText(originalText) {
-  const text = stripVietnamese(originalText);
-
-  const enAmPm = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
-  if (enAmPm) {
-    let hour = Number(enAmPm[1]);
-    const minute = enAmPm[2] ? Number(enAmPm[2]) : 0;
-    const period = enAmPm[3];
-    if (period === "pm" && hour < 12) hour += 12;
-    if (period === "am" && hour === 12) hour = 0;
-    return `${pad2(Math.min(hour, 23))}:${pad2(Math.min(minute, 59))}`;
-  }
-
-  const hourMinute = text.match(/\b(\d{1,2})\s*(?:h|gio|:)\s*(\d{1,2})?\s*(sang|chieu|toi|dem|khuya)?\b/);
-  if (hourMinute) {
-    let hour = Number(hourMinute[1]);
-    const minute = hourMinute[2] ? Number(hourMinute[2]) : 0;
-    const period = hourMinute[3] || "";
-
-    if ((period === "chieu" || period === "toi" || period === "dem") && hour < 12) hour += 12;
-    if ((period === "sang") && hour === 12) hour = 0;
-
-    return `${pad2(Math.min(hour, 23))}:${pad2(Math.min(minute, 59))}`;
-  }
-
-  const lucHour = text.match(/\bluc\s+(\d{1,2})\s*(sang|chieu|toi|dem|khuya)?\b/);
-  if (lucHour) {
-    let hour = Number(lucHour[1]);
-    const period = lucHour[2] || "";
-    if ((period === "chieu" || period === "toi" || period === "dem") && hour < 12) hour += 12;
-    return `${pad2(Math.min(hour, 23))}:00`;
-  }
-
-  if (text.includes("sang som")) return "06:00";
-  if (text.includes("dau gio chieu")) return "13:30";
-  if (text.includes("cuoi gio chieu")) return "17:00";
-  if (text.includes("nua dem") || text.includes("midnight")) return "00:00";
-  if (text.includes("sang") || text.includes("morning")) return "08:00";
-  if (text.includes("trua") || text.includes("noon")) return "12:00";
-  if (text.includes("chieu") || text.includes("afternoon")) return "15:00";
-  if (text.includes("toi") || text.includes("evening")) return "20:00";
-  if (text.includes("khuya") || text.includes("night")) return "22:00";
-
-  return "08:00";
-}
-
-function parseDurationFromText(originalText) {
-  const text = stripVietnamese(originalText);
-
-  if (text.includes("mot tieng ruoi") || text.includes("mot gio ruoi") || text.includes("1 tieng ruoi") || text.includes("1 gio ruoi")) {
-    return { durationValue: 90, durationUnit: "minute" };
-  }
-
-  if (text.includes("nua tieng") || text.includes("nua gio") || text.includes("half an hour")) {
-    return { durationValue: 30, durationUnit: "minute" };
-  }
-
-  const minuteMatch = text.match(/(?:trong|khoang|for)?\s*(\d+)\s*(?:phut|p|minutes?|mins?)\b/);
-  if (minuteMatch) return { durationValue: Number(minuteMatch[1]), durationUnit: "minute" };
-
-  const hourMatch = text.match(/(?:trong|khoang|for)?\s*(\d+)\s*(?:gio|tieng|hours?|hrs?)\b/);
-  if (hourMatch) return { durationValue: Number(hourMatch[1]), durationUnit: "hour" };
-
-  const dayMatch = text.match(/(?:trong|khoang|for)?\s*(\d+)\s*(?:ngay|days?)\b/);
-  if (dayMatch) return { durationValue: Number(dayMatch[1]), durationUnit: "day" };
-
-  return { durationValue: 1, durationUnit: "hour" };
-}
-
-function parseRepeatFromText(originalText) {
-  const text = stripVietnamese(originalText);
-
-  const customRepeat = text.match(/(?:moi|cach moi|every)\s+(\d+)\s*(phut|gio|tieng|ngay|tuan|thang|nam|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)/);
-  if (customRepeat) {
-    const unitRaw = customRepeat[2].replace(/s$/, "");
-    const unitMap = {
-      phut: "minute",
-      minute: "minute",
-      min: "minute",
-      gio: "hour",
-      tieng: "hour",
-      hour: "hour",
-      hr: "hour",
-      ngay: "day",
-      day: "day",
-      tuan: "week",
-      week: "week",
-      thang: "month",
-      month: "month",
-      nam: "year",
-      year: "year",
-    };
-
-    return {
-      repeatEnabled: true,
-      repeatEvery: Number(customRepeat[1]),
-      repeatUnit: unitMap[unitRaw] || "day",
-    };
-  }
-
-  const onceEvery = text.match(/(\d+)\s*(phut|gio|tieng|ngay|tuan|thang|nam)\s+mot\s+lan/);
-  if (onceEvery) {
-    const unitRaw = onceEvery[2];
-    const unitMap = {
-      phut: "minute",
-      gio: "hour",
-      tieng: "hour",
-      ngay: "day",
-      tuan: "week",
-      thang: "month",
-      nam: "year",
-    };
-
-    return {
-      repeatEnabled: true,
-      repeatEvery: Number(onceEvery[1]),
-      repeatUnit: unitMap[unitRaw] || "day",
-    };
-  }
-
-  if (["moi ngay", "hang ngay", "ngay nao cung", "moi sang", "moi chieu", "moi toi", "every day", "daily"].some((key) => text.includes(key))) {
-    return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "day" };
-  }
-
-  if (["moi tuan", "hang tuan", "every week", "weekly"].some((key) => text.includes(key))) {
-    return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "week" };
-  }
-
-  if (["moi thang", "hang thang", "every month", "monthly"].some((key) => text.includes(key))) {
-    return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "month" };
-  }
-
-  if (["moi nam", "hang nam", "every year", "yearly"].some((key) => text.includes(key))) {
-    return { repeatEnabled: true, repeatEvery: 1, repeatUnit: "year" };
-  }
-
-  return { repeatEnabled: false, repeatEvery: 1, repeatUnit: "day" };
-}
-
-function includesAny(text, keywords) {
-  return keywords.some((keyword) => text.includes(keyword));
-}
-
-function parseTypeFromText(originalText) {
-  const text = stripVietnamese(originalText);
-
-  if (includesAny(text, ["deadline", "han nop", "han chot", "han cuoi", "nop bai", "nop kltn", "due date", "thesis"])) return "deadline";
-  if (includesAny(text, ["hoc", "on", "on thi", "lam bai tap", "viet bao cao", "viet khoa luan", "ielts", "study", "exam", "english"])) return "study";
-  if (includesAny(text, ["hop", "hen", "gap", "meeting", "phong van", "thuyet trinh", "bao ve", "call", "zoom"])) return "appointment";
-  if (includesAny(text, ["don", "giat", "nau", "rua bat", "di cho", "do rac", "clean", "laundry"])) return "household";
-  if (includesAny(text, ["di lam", "ca lam", "task cong ty", "bao cao cong viec", "hop cong ty", "work"])) return "work";
-  if (includesAny(text, ["uong nuoc", "uong thuoc", "tap gym", "tap the duc", "chay bo", "yoga", "di kham", "water", "gym", "workout"])) return "health";
-  if (includesAny(text, ["thanh toan", "dong tien", "chuyen khoan", "tra tien", "dong hoc phi", "tra no", "pay", "bill"])) return "finance";
-  if (includesAny(text, ["di choi", "di an", "di cafe", "sinh nhat", "gap ban", "dinner", "coffee", "birthday"])) return "social";
-  if (includesAny(text, ["du an", "prototype", "design", "test user", "khao sat", "bao cao du an", "project"])) return "project";
-
-  return "personal";
-}
-
-function parsePriorityFromText(originalText) {
-  const text = stripVietnamese(originalText);
-
-  const isUrgent = includesAny(text, [
-    "gap",
-    "khan cap",
-    "ngay",
-    "ngay bay gio",
-    "hom nay",
-    "toi nay",
-    "sang nay",
-    "chieu nay",
-    "mai",
-    "deadline",
-    "han chot",
-    "han cuoi",
-    "nop",
-    "sap den han",
-    "can lam ngay",
-    "urgent",
-    "asap",
-  ]);
-
-  const isImportant = includesAny(text, [
-    "quan trong",
-    "rat quan trong",
-    "kltn",
-    "khoa luan",
-    "thi",
-    "on thi",
-    "bai thi",
-    "phong van",
-    "bao ve",
-    "thuyet trinh",
-    "deadline",
-    "han nop",
-    "du an",
-    "bao cao",
-    "nop bai",
-    "hoc phi",
-    "dong tien",
-    "di kham",
-    "uong thuoc",
-    "important",
-  ]);
-
-  return { isUrgent, isImportant };
-}
-
-function parseLocationFromText(originalText) {
-  const text = originalText.trim();
-  const lower = stripVietnamese(text);
-
-  if (lower.includes("online")) return "Online";
-  if (lower.includes("zoom")) return "Zoom";
-  if (lower.includes("google meet") || lower.includes("meet")) return "Google Meet";
-  if (lower.includes("thu vien")) return "Thư viện";
-  if (lower.includes("truong")) return "Trường";
-  if (lower.includes("nha")) return "Nhà";
-  if (lower.includes("ftu")) return "FTU";
-
-  const locationMatch = text.match(/(?:ở|tại|ở tại)\s+(.+)$/i);
-  if (locationMatch) {
-    return locationMatch[1].trim();
-  }
-
-  return "";
-}
-
-function cleanTitle(originalText) {
-  let title = originalText.trim();
-
-  const removablePatterns = [
-    /ngày\s+\d{1,2}\s+tháng\s+\d{1,2}(\s+năm\s+\d{4})?/gi,
-    /\b\d{1,2}[\/\-]\d{1,2}([\/\-]\d{4})?\b/gi,
-    /\b\d{1,2}\s*(h|giờ|:)\s*\d{0,2}\s*(sáng|chiều|tối|đêm|khuya)?\b/gi,
-    /\blúc\s+\d{1,2}\s*(sáng|chiều|tối|đêm|khuya)?\b/gi,
-    /\b(hôm nay|tối nay|sáng nay|chiều nay|ngày mai|sáng mai|chiều mai|tối mai|ngày kia|ngày mốt|tuần sau|tuần tới|đầu tuần sau|giữa tuần sau|cuối tuần sau|cuối tuần|đầu tháng sau|cuối tháng sau|cuối tháng)\b/gi,
-    /\b(thứ hai|thứ ba|thứ tư|thứ năm|thứ sáu|thứ bảy|chủ nhật|t2|t3|t4|t5|t6|t7|cn)\b/gi,
-    /\b(sau\s+\d+\s+(ngày|tuần|tháng)|\d+\s+(ngày|tuần|tháng)\s+nữa)\b/gi,
-    /\b(mỗi|hằng|hàng)\s+\d*\s*(phút|giờ|tiếng|ngày|tuần|tháng|năm)?/gi,
-    /\b\d+\s*(phút|giờ|tiếng|ngày|tuần|tháng|năm)\s+một\s+lần\b/gi,
-    /\b(trong|khoảng)\s+\d+\s*(phút|giờ|tiếng|ngày)\b/gi,
-    /\b(nửa tiếng|nửa giờ|một tiếng rưỡi|một giờ rưỡi)\b/gi,
-    /\b(ở|tại|ở tại)\s+.+$/gi,
-    /\b(gấp|khẩn cấp|quan trọng|rất quan trọng|urgent|asap|important)\b/gi,
-  ];
-
-  removablePatterns.forEach((pattern) => {
-    title = title.replace(pattern, " ");
-  });
-
-  title = title.replace(/\s+/g, " ").trim();
-
-  if (!title) return "Công việc mới";
-  return title.charAt(0).toUpperCase() + title.slice(1);
-}
-
-function parseNaturalTask(text) {
-  const duration = parseDurationFromText(text);
-  const repeat = parseRepeatFromText(text);
-  const priority = parsePriorityFromText(text);
-
-  return {
-    id: crypto.randomUUID(),
-    title: cleanTitle(text),
-    date: parseDateFromText(text),
-    startTime: parseTimeFromText(text),
-    ...duration,
-    remindBefore: 10,
-    ...repeat,
-    type: parseTypeFromText(text),
-    customType: "",
-    location: parseLocationFromText(text),
-    done: false,
-    ...priority,
-    focusInterval: 10,
-    createdAt: new Date().toISOString(),
   };
 }
 
@@ -669,13 +315,30 @@ function getNextRepeatDate(date, task) {
   return result;
 }
 
+function getTaskDateSpan(task) {
+  const start = parseDateLocal(task.date);
+  if (task.endDate) {
+    const explicitEnd = parseDateLocal(task.endDate);
+    if (explicitEnd >= start) return { start, end: explicitEnd };
+  }
+  const days =
+    task.durationUnit === "day" && Number(task.durationValue) > 1
+      ? Number(task.durationValue)
+      : 1;
+  const end = days > 1 ? addDays(start, days - 1) : start;
+  return { start, end };
+}
+
 function getListItemsForRange(tasks, rangeMode, customStart, customEnd) {
   const { start, end } = getTaskRange(rangeMode, customStart, customEnd);
+  const rangeStart = parseDateLocal(start);
+  const rangeEnd = parseDateLocal(end);
   const items = [];
 
   tasks.forEach((task) => {
     if (!task.repeatEnabled) {
-      if (isDateBetween(task.date, start, end)) {
+      const { start: taskStart, end: taskEnd } = getTaskDateSpan(task);
+      if (taskStart <= rangeEnd && taskEnd >= rangeStart) {
         items.push({
           id: task.id,
           task,
@@ -688,17 +351,15 @@ function getListItemsForRange(tasks, rangeMode, customStart, customEnd) {
     }
 
     const taskDate = parseDateLocal(task.date);
-    const startDate = parseDateLocal(start);
-    const endDate = parseDateLocal(end);
     let cursor = new Date(taskDate);
     let safety = 0;
 
-    while (cursor < startDate && safety < 500) {
+    while (cursor < rangeStart && safety < 500) {
       cursor = getNextRepeatDate(cursor, task);
       safety += 1;
     }
 
-    if (cursor <= endDate) {
+    if (cursor <= rangeEnd) {
       items.push({
         id: `${task.id}-${formatDateLocal(cursor)}`,
         task,
@@ -719,14 +380,23 @@ function getCalendarOccurrences(tasks, startString, endString) {
 
   tasks.forEach((task) => {
     if (!task.repeatEnabled) {
-      if (isDateBetween(task.date, startString, endString)) {
-        occurrences.push({
-          id: task.id,
-          task,
-          date: task.date,
-          time: task.startTime,
-          isOccurrence: false,
-        });
+      const { start: taskStart, end: taskEnd } = getTaskDateSpan(task);
+      if (taskStart <= endDate && taskEnd >= startDate) {
+        let cursor = new Date(Math.max(taskStart.getTime(), startDate.getTime()));
+        const limitEnd = new Date(Math.min(taskEnd.getTime(), endDate.getTime()));
+        let guard = 0;
+        while (cursor <= limitEnd && guard < 90) {
+          const dayStr = formatDateLocal(cursor);
+          occurrences.push({
+            id: guard === 0 && dayStr === task.date ? task.id : `${task.id}-${dayStr}`,
+            task,
+            date: dayStr,
+            time: task.startTime,
+            isOccurrence: dayStr !== task.date,
+          });
+          cursor = addDays(cursor, 1);
+          guard += 1;
+        }
       }
       return;
     }
@@ -801,9 +471,10 @@ function EmptyState({ title, description }) {
   );
 }
 
-function TaskCard({ item, t, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
+function TaskCard({ item, t, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId, projectTitleMap, onOpenProject }) {
   const { task, date, time, isRepresentative } = item;
   const isFocusActive = activeFocusTaskId === task.id;
+  const parentTitle = task.parentId && projectTitleMap ? projectTitleMap.get(task.parentId) : null;
 
   return (
     <article className={`task-card type-${task.type} ${task.done ? "done" : ""} ${isFocusActive ? "focus-active" : ""}`}>
@@ -836,6 +507,15 @@ function TaskCard({ item, t, onToggleDone, onStartFocus, onEditTask, onDeleteTas
         </div>
 
         <div className="task-badges">
+          {parentTitle && (
+            <button
+              type="button"
+              className="project-link-badge"
+              onClick={() => onOpenProject && onOpenProject(task.parentId)}
+            >
+              📁 {parentTitle}
+            </button>
+          )}
           {task.isUrgent && <span className="urgent-badge">{t.taskCard.urgent}</span>}
           {task.isImportant && <span className="important-badge">{t.taskCard.important}</span>}
           {isRepresentative && task.repeatEnabled && (
@@ -877,7 +557,7 @@ function TaskCard({ item, t, onToggleDone, onStartFocus, onEditTask, onDeleteTas
   );
 }
 
-function TaskView({ title, emptyTitle, emptyDescription, items, mode, t, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
+function TaskView({ title, emptyTitle, emptyDescription, items, mode, t, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId, projectTitleMap, onOpenProject }) {
   const heading = (
     <div className="section-heading compact">
       <h3>
@@ -925,6 +605,8 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, t, onToggl
                       onEditTask={onEditTask}
                       onDeleteTask={onDeleteTask}
                       activeFocusTaskId={activeFocusTaskId}
+                      projectTitleMap={projectTitleMap}
+                      onOpenProject={onOpenProject}
                     />
                   ))
                 ) : (
@@ -962,6 +644,8 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, t, onToggl
                     onEditTask={onEditTask}
                     onDeleteTask={onDeleteTask}
                     activeFocusTaskId={activeFocusTaskId}
+                    projectTitleMap={projectTitleMap}
+                    onOpenProject={onOpenProject}
                   />
                 ))}
               </div>
@@ -986,6 +670,8 @@ function TaskView({ title, emptyTitle, emptyDescription, items, mode, t, onToggl
             onEditTask={onEditTask}
             onDeleteTask={onDeleteTask}
             activeFocusTaskId={activeFocusTaskId}
+            projectTitleMap={projectTitleMap}
+            onOpenProject={onOpenProject}
           />
         ))}
       </div>
@@ -1006,6 +692,11 @@ function App() {
   const [activePage, setActivePage] = useState("home");
   const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [inputText, setInputText] = useState("");
+  const [inputCreateMode, setInputCreateMode] = useState("task");
+  const [selectedInputParentId, setSelectedInputParentId] = useState("");
+  const [startFocusOnSave, setStartFocusOnSave] = useState(false);
+  const [isParsingTask, setIsParsingTask] = useState(false);
+  const [aiParseProvider, setAiParseProvider] = useState(null);
   const [draftTask, setDraftTask] = useState(null);
   const [editingTaskId, setEditingTaskId] = useState(null);
   const [tasks, setTasks] = useState([]);
@@ -1189,24 +880,55 @@ function App() {
 
   const importantActiveCount = tasks.filter((task) => !task.done && task.isImportant).length;
 
-  function handleCreateDraft() {
+  const projectOptions = useMemo(() => getProjectOptions(tasks), [tasks]);
+  const projectTitleMap = useMemo(
+    () => new Map(tasks.map((item) => [item.id, item.title])),
+    [tasks]
+  );
+
+  async function handleCreateDraft() {
     if (!inputText.trim()) {
       alert(t.creator.alertEmpty);
       return;
     }
 
+    setIsParsingTask(true);
     setEditingTaskId(null);
-    setDraftTask(parseNaturalTask(inputText));
+    setAiParseProvider(null);
+    setStartFocusOnSave(false);
+    try {
+      const { task, provider } = await parseTaskWithAI({
+        text: inputText,
+        lang,
+        projects: projectOptions,
+        defaultParentId: inputCreateMode === "project" ? null : selectedInputParentId || null,
+        defaultIsProject: inputCreateMode === "project" ? true : undefined,
+      });
+      setDraftTask(task);
+      setAiParseProvider(provider);
+    } finally {
+      setIsParsingTask(false);
+    }
   }
 
   function updateDraft(field, value) {
-    setDraftTask((prev) => (prev ? { ...prev, [field]: value } : prev));
+    setDraftTask((prev) => {
+      if (!prev) return prev;
+      if (field === "parentId") {
+        return { ...prev, parentId: value || null, isProject: Boolean(value || prev.isProject) };
+      }
+      return { ...prev, [field]: value };
+    });
   }
 
   function saveDraft() {
     if (!draftTask) return;
 
-    const normalizedTask = normalizeStoredTask(draftTask);
+    const normalizedTask = normalizeStoredTask({
+      ...draftTask,
+      parentId: draftTask.parentId || null,
+      isProject: Boolean(draftTask.isProject || draftTask.parentId),
+    });
 
     if (editingTaskId) {
       setTasks((prev) =>
@@ -1214,10 +936,42 @@ function App() {
       );
     } else {
       setTasks((prev) => [normalizedTask, ...prev]);
-      setTaskRangeMode("today");
+      const todayStr = formatDateLocal(new Date());
+      const { start, end } = getTaskDateSpan(normalizedTask);
+      const todayDate = parseDateLocal(todayStr);
+      setTaskRangeMode(start <= todayDate && end >= todayDate ? "today" : "all");
+    }
+
+    if (startFocusOnSave && !normalizedTask.done) {
+      const targetId = editingTaskId || normalizedTask.id;
+      const now = new Date();
+      const mins =
+        Number(normalizedTask.focusSessionMinutes) > 0
+          ? Number(normalizedTask.focusSessionMinutes)
+          : getDurationInMinutes(normalizedTask);
+      const endAt = new Date(now.getTime() + mins * 60000);
+      setActiveFocusSession({
+        taskId: targetId,
+        startedAt: now.toISOString(),
+        endAt: endAt.toISOString(),
+        lastNudgeAt: now.toISOString(),
+        intervalMinutes: Number(normalizedTask.focusInterval || 10),
+      });
+      setActiveReminders((prev) => [
+        {
+          id: `focus-start-${targetId}-${now.getTime()}`,
+          task: { ...normalizedTask, id: targetId },
+          label: t.reminders.focusStarted,
+          message: t.reminders.focusStartedMsg(normalizedTask.focusInterval || 10),
+        },
+        ...prev,
+      ].slice(0, 6));
     }
 
     setInputText("");
+    setSelectedInputParentId("");
+    setStartFocusOnSave(false);
+    setAiParseProvider(null);
     setDraftTask(null);
     setEditingTaskId(null);
   }
@@ -1225,6 +979,13 @@ function App() {
   function cancelDraft() {
     setDraftTask(null);
     setEditingTaskId(null);
+    setStartFocusOnSave(false);
+    setAiParseProvider(null);
+  }
+
+  function openProjectDetail(projectId) {
+    setSelectedProjectId(projectId);
+    setActivePage("projects");
   }
 
   function startEditTask(taskId) {
@@ -1233,6 +994,7 @@ function App() {
 
     setDraftTask({ ...taskToEdit });
     setEditingTaskId(taskId);
+    setStartFocusOnSave(false);
     setActivePage("home");
 
     window.requestAnimationFrame(() => {
@@ -1276,7 +1038,11 @@ function App() {
     if (!task || task.done) return;
 
     const now = new Date();
-    const endAt = new Date(now.getTime() + getDurationInMinutes(task) * 60000);
+    const mins =
+      Number(task.focusSessionMinutes) > 0
+        ? Number(task.focusSessionMinutes)
+        : getDurationInMinutes(task);
+    const endAt = new Date(now.getTime() + mins * 60000);
 
     setActiveFocusSession({
       taskId,
@@ -1402,10 +1168,23 @@ function App() {
     return { start: formatDateLocal(startOfMonth(date)), end: formatDateLocal(endOfMonth(date)) };
   }
 
-  function handleUseExample(example) {
+  async function handleUseExample(example) {
     setInputText(example);
     setEditingTaskId(null);
-    setDraftTask(parseNaturalTask(example));
+    setIsParsingTask(true);
+    setAiParseProvider(null);
+    try {
+      const { task, provider } = await parseTaskWithAI({
+        text: example,
+        lang,
+        projects: projectOptions,
+        defaultParentId: selectedInputParentId || null,
+      });
+      setDraftTask(task);
+      setAiParseProvider(provider);
+    } finally {
+      setIsParsingTask(false);
+    }
   }
 
   function addProjectItems(newItems) {
@@ -1522,11 +1301,27 @@ function App() {
 
           <div className="creator-grid">
             <div className="card input-card">
-              <div className="card-head">
+              <div className="card-head step1-head">
                 <div>
                   <span className="step-label">{t.creator.step1}</span>
                   <h2>{t.creator.inputTitle}</h2>
                   <p>{t.creator.inputDesc}</p>
+                </div>
+                <div className="segmented-control compact-mode-switch" role="group">
+                  <button
+                    type="button"
+                    className={inputCreateMode === "task" ? "active" : ""}
+                    onClick={() => setInputCreateMode("task")}
+                  >
+                    {t.creator.modeTask}
+                  </button>
+                  <button
+                    type="button"
+                    className={inputCreateMode === "project" ? "active" : ""}
+                    onClick={() => setInputCreateMode("project")}
+                  >
+                    {t.creator.modeProject}
+                  </button>
                 </div>
               </div>
 
@@ -1558,10 +1353,34 @@ function App() {
                 </div>
               </div>
 
+              {inputCreateMode === "task" && projectOptions.length > 0 && (
+                <div className="input-project-row">
+                  <label className="input-project-label">
+                    <span>{t.creator.fieldProject}:</span>
+                    <select
+                      value={selectedInputParentId}
+                      onChange={(event) => setSelectedInputParentId(event.target.value)}
+                    >
+                      <option value="">{t.creator.noProject}</option>
+                      {projectOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+
               <div className="input-footer">
                 <div className="button-row">
-                  <button className="primary-button" type="button" onClick={handleCreateDraft}>
-                    {t.creator.createDraft}
+                  <button
+                    className="primary-button"
+                    type="button"
+                    disabled={isParsingTask}
+                    onClick={handleCreateDraft}
+                  >
+                    {isParsingTask ? t.creator.creatingDraft : t.creator.createDraft}
                   </button>
                   {inputText && (
                     <button
@@ -1608,6 +1427,19 @@ function App() {
                 </div>
               </div>
 
+              {aiParseProvider && draftTask && (
+                <div className={`ai-banner compact ${aiParseProvider === "gemini" ? "ai-live" : "ai-local"}`}>
+                  <span>
+                    {aiParseProvider === "gemini"
+                      ? t.creator.aiParsedGemini
+                      : t.creator.aiParsedLocal}
+                  </span>
+                  <button type="button" onClick={() => setAiParseProvider(null)}>
+                    ×
+                  </button>
+                </div>
+              )}
+
               {!draftTask ? (
                 <div className="draft-empty">
                   <div>
@@ -1634,13 +1466,41 @@ function App() {
                     />
                   </label>
 
-                  <div className="form-grid two">
+                  {projectOptions.length > 0 && (
+                    <label>
+                      {t.creator.fieldProject}
+                      <select
+                        value={draftTask.parentId || ""}
+                        onChange={(event) => updateDraft("parentId", event.target.value)}
+                      >
+                        <option value="">{t.creator.noProject}</option>
+                        {projectOptions
+                          .filter((opt) => opt.id !== editingTaskId)
+                          .map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <div className="form-grid three">
                     <label>
                       {t.creator.fieldDate}
                       <input
                         type="date"
                         value={draftTask.date}
                         onChange={(event) => updateDraft("date", event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {t.creator.fieldEndDate}
+                      <input
+                        type="date"
+                        value={draftTask.endDate || ""}
+                        min={draftTask.date}
+                        onChange={(event) => updateDraft("endDate", event.target.value)}
                       />
                     </label>
                     <label>
@@ -1689,22 +1549,68 @@ function App() {
                     </label>
                   </div>
 
-                  <div className="focus-setting-box">
-                    <div>
-                      <strong>{t.creator.focusBoxTitle}</strong>
-                      <p>{t.creator.focusBoxDesc}</p>
+                  <div className="focus-setup-card">
+                    <div className="focus-setup-head">
+                      <div>
+                        <strong>{t.creator.focusBoxTitle}</strong>
+                        <p>{t.creator.focusBoxDesc}</p>
+                      </div>
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={draftTask.focusReminderEnabled !== false}
+                          onChange={(event) => updateDraft("focusReminderEnabled", event.target.checked)}
+                        />
+                        <span>{t.creator.focusEnabledLabel}</span>
+                      </label>
                     </div>
-                    <select
-                      aria-label={t.creator.focusBoxTitle}
-                      value={draftTask.focusInterval}
-                      onChange={(event) => updateDraft("focusInterval", Number(event.target.value))}
-                    >
-                      {[3, 5, 10, 15, 20, 30].map((m) => (
-                        <option key={m} value={m}>
-                          {t.creator.focusEvery(m)}
-                        </option>
-                      ))}
-                    </select>
+
+                    {draftTask.focusReminderEnabled !== false && (
+                      <div className="form-grid two focus-setup-fields">
+                        <label>
+                          {t.creator.focusIntervalLabel}
+                          <select
+                            aria-label={t.creator.focusIntervalLabel}
+                            value={draftTask.focusInterval}
+                            onChange={(event) => updateDraft("focusInterval", Number(event.target.value))}
+                          >
+                            {[3, 5, 10, 15, 20, 30].map((m) => (
+                              <option key={m} value={m}>
+                                {t.creator.focusEvery(m)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          {t.creator.focusDurationLabel}
+                          <select
+                            aria-label={t.creator.focusDurationLabel}
+                            value={draftTask.focusSessionMinutes || 0}
+                            onChange={(event) =>
+                              updateDraft("focusSessionMinutes", Number(event.target.value))
+                            }
+                          >
+                            <option value={0}>{t.creator.focusDurationAuto}</option>
+                            {[25, 45, 60, 90].map((m) => (
+                              <option key={m} value={m}>
+                                {t.creator.focusDurationMins(m)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+
+                    {!draftTask.done && (
+                      <label className="checkbox-row focus-start-toggle">
+                        <input
+                          type="checkbox"
+                          checked={startFocusOnSave}
+                          onChange={(event) => setStartFocusOnSave(event.target.checked)}
+                        />
+                        <span>{t.creator.startFocusOnSave}</span>
+                      </label>
+                    )}
                   </div>
 
                   <div className="form-grid two">
@@ -1768,6 +1674,14 @@ function App() {
                       />
                       <span>{t.creator.repeat}</span>
                     </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draftTask.isProject)}
+                        onChange={(event) => updateDraft("isProject", event.target.checked)}
+                      />
+                      <span>{t.creator.isProjectToggle}</span>
+                    </label>
                   </div>
 
                   {draftTask.repeatEnabled && (
@@ -1800,7 +1714,11 @@ function App() {
 
                   <div className="button-row">
                     <button className="primary-button" type="button" onClick={saveDraft}>
-                      {editingTaskId ? t.creator.saveEdit : t.creator.saveNew}
+                      {editingTaskId
+                        ? t.creator.saveEdit
+                        : draftTask.isProject && !draftTask.parentId
+                          ? t.creator.saveProjectNew
+                          : t.creator.saveNew}
                     </button>
                     <button className="ghost-button" type="button" onClick={cancelDraft}>
                       {t.creator.cancel}
@@ -1887,6 +1805,8 @@ function App() {
             onEditTask={startEditTask}
             onDeleteTask={deleteTask}
             activeFocusTaskId={activeFocusSession?.taskId}
+            projectTitleMap={projectTitleMap}
+            onOpenProject={openProjectDetail}
           />
 
           <TaskView
@@ -1901,6 +1821,8 @@ function App() {
             onEditTask={startEditTask}
             onDeleteTask={deleteTask}
             activeFocusTaskId={activeFocusSession?.taskId}
+            projectTitleMap={projectTitleMap}
+            onOpenProject={openProjectDetail}
           />
         </section>
       </>

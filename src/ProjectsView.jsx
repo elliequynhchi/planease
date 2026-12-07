@@ -14,6 +14,7 @@ import {
   getDescendantIds,
   getProgressStats,
 } from "./projectUtils";
+import { parseTaskWithAI } from "./taskParser";
 
 export default function ProjectsView({
   tasks,
@@ -43,6 +44,7 @@ export default function ProjectsView({
   const [aiStatusBanner, setAiStatusBanner] = useState(null);
 
   const [newSubTitle, setNewSubTitle] = useState("");
+  const [isAddingSub, setIsAddingSub] = useState(false);
   const [detailDriveName, setDetailDriveName] = useState("");
   const [detailDriveUrl, setDetailDriveUrl] = useState("");
 
@@ -145,9 +147,13 @@ export default function ProjectsView({
       let usedProvider = "local";
 
       try {
+        const savedKey = typeof window !== "undefined" ? localStorage.getItem("planease_gemini_key") || "" : "";
+        const headers = { "Content-Type": "application/json" };
+        if (savedKey) headers["x-gemini-key"] = savedKey;
+
         const res = await fetch("/api/breakdown", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             goal,
             deadline: resolvedDeadline,
@@ -320,39 +326,35 @@ export default function ProjectsView({
       deleteLocalFileRecord(attId);
     }
 
-    function handleAddSubproject() {
-      const title = newSubTitle.trim();
-      if (!title) return;
+    async function handleAddSubproject() {
+      const rawText = newSubTitle.trim();
+      if (!rawText || isAddingSub) return;
 
-      const subItem = {
-        id: crypto.randomUUID(),
-        parentId: currentItem.id,
-        isProject: true,
-        title,
-        notes: "",
-        date: currentItem.date || todayStr,
-        startTime: currentItem.startTime || "09:00",
-        durationValue: 1,
-        durationUnit: "hour",
-        scheduleReminderEnabled: currentItem.scheduleReminderEnabled !== false,
-        remindBefore: Number(currentItem.remindBefore ?? 10),
-        focusReminderEnabled: currentItem.focusReminderEnabled !== false,
-        focusInterval: Number(currentItem.focusInterval || 10),
-        repeatEnabled: false,
-        repeatEvery: 1,
-        repeatUnit: "day",
-        type: currentItem.type || "project",
-        customType: currentItem.customType || "",
-        location: currentItem.location || "",
-        done: false,
-        isUrgent: false,
-        isImportant: false,
-        attachments: [],
-        createdAt: new Date().toISOString(),
-      };
+      setIsAddingSub(true);
+      try {
+        const { task: parsed, provider } = await parseTaskWithAI({
+          text: rawText,
+          lang,
+          defaultParentId: currentItem.id,
+          defaultType: currentItem.type || "project",
+          defaultDate: currentItem.date || todayStr,
+        });
 
-      onAddItems([subItem]);
-      setNewSubTitle("");
+        const subItem = {
+          ...parsed,
+          parentId: currentItem.id,
+          isProject: true,
+          scheduleReminderEnabled: currentItem.scheduleReminderEnabled !== false,
+          focusReminderEnabled: currentItem.focusReminderEnabled !== false,
+          location: parsed.location || currentItem.location || "",
+        };
+
+        onAddItems([subItem]);
+        setAiStatusBanner(provider);
+        setNewSubTitle("");
+      } finally {
+        setIsAddingSub(false);
+      }
     }
 
     function handleDeleteCurrent() {
@@ -761,8 +763,13 @@ export default function ProjectsView({
                 }}
                 placeholder={t.projects.addSubPlaceholder}
               />
-              <button type="button" className="primary-button" onClick={handleAddSubproject}>
-                {t.projects.addSubBtn}
+              <button
+                type="button"
+                className="primary-button"
+                disabled={isAddingSub || !newSubTitle.trim()}
+                onClick={handleAddSubproject}
+              >
+                {isAddingSub ? t.projects.addingSubBtn : t.projects.addSubBtn}
               </button>
             </div>
 
@@ -791,6 +798,12 @@ export default function ProjectsView({
                       >
                         <div className="subproject-title-line">
                           <strong>{child.title}</strong>
+                          {child.isUrgent && (
+                            <span className="urgent-badge">{t.taskCard.urgent}</span>
+                          )}
+                          {child.isImportant && (
+                            <span className="important-badge">{t.taskCard.important}</span>
+                          )}
                           {grandChildren.length > 0 && (
                             <span className="soft-badge">
                               {t.projects.subCount(grandChildren.length)}
@@ -799,6 +812,9 @@ export default function ProjectsView({
                         </div>
                         <div className="subproject-meta-line">
                           <span>{child.date} • {child.startTime}</span>
+                          <span>• {child.durationValue || 1} {t.units[child.durationUnit] || t.units.hour}</span>
+                          {child.type && <span>• {t.taskTypes[child.type] || child.type}</span>}
+                          {child.location && <span>• {child.location}</span>}
                           {child.scheduleReminderEnabled !== false && (
                             <span className="mini-tag">{t.projects.scheduleTagOn}</span>
                           )}
