@@ -725,7 +725,6 @@ function buildCategoryGroups(items) {
 function EmptyState({ title, description }) {
   return (
     <div className="empty-state">
-      <div className="empty-icon">✦</div>
       <h4>{title}</h4>
       <p>{description}</p>
     </div>
@@ -738,87 +737,93 @@ function TaskCard({ item, onToggleDone, onStartFocus, onEditTask, onDeleteTask, 
 
   return (
     <article className={`task-card type-${task.type} ${task.done ? "done" : ""} ${isFocusActive ? "focus-active" : ""}`}>
-      <div className="task-card-main">
-        <label className="done-toggle">
+      <div className="task-left">
+        <label className="task-check" aria-label={task.done ? "Bỏ đánh dấu xong" : "Đánh dấu đã xong"}>
           <input
             type="checkbox"
             checked={Boolean(task.done)}
             onChange={() => onToggleDone(task.id)}
           />
-          <span>{task.done ? "Đã xong" : "Đánh dấu xong"}</span>
         </label>
 
-        <div className="task-content">
-          <div className="task-title-row">
-            <h4 className="task-title">{task.title}</h4>
-            {task.done && <span className="done-badge">Đã xong</span>}
-            {isFocusActive && <span className="focus-badge">Đang tập trung</span>}
-          </div>
-
-          <div className="task-meta">
-            <span>{time || task.startTime}</span>
-            <span>{formatDisplayDate(date || task.date)}</span>
-            <span>{getDurationLabel(task)}</span>
-            <span>{getTaskTypeLabel(task)}</span>
-            {task.location && <span>{task.location}</span>}
-          </div>
-
-          <div className="task-badges">
-            {isRepresentative && task.repeatEnabled && (
-              <span className="repeat-badge">{getRepeatLabel(task)}</span>
-            )}
-            {task.isUrgent && <span className="urgent-badge">Gấp</span>}
-            {task.isImportant && <span className="important-badge">Quan trọng</span>}
-            <span className="soft-badge">Nhắc tập trung mỗi {task.focusInterval || 10} phút</span>
-          </div>
-
-          <div className="task-actions">
-            {!task.done && (
-              <button
-                className={isFocusActive ? "focus-button active" : "focus-button"}
-                type="button"
-                onClick={() => onStartFocus(task.id)}
-              >
-                {isFocusActive ? "Đang chạy phiên tập trung" : "Bắt đầu tập trung"}
-              </button>
-            )}
-
-            <button
-              className="edit-task-button"
-              type="button"
-              onClick={() => onEditTask(task.id)}
-            >
-              Sửa lịch
-            </button>
-
-            <button
-              className="delete-task-button"
-              type="button"
-              aria-label={`Xóa lịch ${task.title}`}
-              onClick={() => onDeleteTask(task.id)}
-            >
-              ×
-            </button>
-          </div>
+        <div className="task-time-box">
+          <strong>{time || task.startTime}</strong>
+          <span>{getDurationLabel(task)}</span>
         </div>
+      </div>
+
+      <div className="task-content">
+        <div className="task-title-row">
+          <h4 className="task-title">{task.title}</h4>
+          {isFocusActive && <span className="focus-badge">Đang tập trung</span>}
+          {task.done && <span className="done-badge">Đã xong</span>}
+        </div>
+
+        <div className="task-meta">
+          <span>{formatDisplayDate(date || task.date)}</span>
+          <span>• {getTaskTypeLabel(task)}</span>
+          {task.location && <span>• {task.location}</span>}
+        </div>
+
+        <div className="task-badges">
+          {task.isUrgent && <span className="urgent-badge">Gấp</span>}
+          {task.isImportant && <span className="important-badge">Quan trọng</span>}
+          {isRepresentative && task.repeatEnabled && (
+            <span className="repeat-badge">{getRepeatLabel(task)}</span>
+          )}
+          <span className="soft-badge">Nhắc mỗi {task.focusInterval || 10} phút</span>
+        </div>
+      </div>
+
+      <div className="task-actions">
+        {!task.done && (
+          <button
+            className={isFocusActive ? "focus-button active" : "focus-button"}
+            type="button"
+            onClick={() => onStartFocus(task.id)}
+          >
+            {isFocusActive ? "Đang tập trung" : "Tập trung"}
+          </button>
+        )}
+
+        <button
+          className="edit-task-button"
+          type="button"
+          onClick={() => onEditTask(task.id)}
+        >
+          Sửa
+        </button>
+
+        <button
+          className="delete-task-button"
+          type="button"
+          aria-label={`Xóa lịch ${task.title}`}
+          onClick={() => onDeleteTask(task.id)}
+        >
+          ×
+        </button>
       </div>
     </article>
   );
 }
 
-function TaskView({ title, subtitle, items, mode, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
+function TaskView({ title, emptyTitle, emptyDescription, items, mode, onToggleDone, onStartFocus, onEditTask, onDeleteTask, activeFocusTaskId }) {
+  const heading = (
+    <div className="section-heading compact">
+      <h3>
+        {title}
+        <span className="section-count">{items.length}</span>
+      </h3>
+    </div>
+  );
+
   if (!items.length) {
     return (
       <section className="task-section">
-        <div className="section-heading compact">
-          <div>
-            <h3>{title}</h3>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-        </div>
+        {heading}
         <EmptyState
-          title="Chưa có công việc trong phần này"
-          description="Bạn có thể đổi bộ lọc thời gian hoặc tạo thêm công việc mới."
+          title={emptyTitle || "Chưa có công việc"}
+          description={emptyDescription || "Đổi bộ lọc thời gian hoặc nhập việc mới ở phía trên."}
         />
       </section>
     );
@@ -829,19 +834,13 @@ function TaskView({ title, subtitle, items, mode, onToggleDone, onStartFocus, on
 
     return (
       <section className="task-section">
-        <div className="section-heading compact">
-          <div>
-            <h3>{title}</h3>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-        </div>
-
+        {heading}
         <div className="priority-matrix">
           {groups.map((group) => (
             <div className={`priority-quadrant ${group.key}`} key={group.key}>
               <div className="priority-head">
                 <h4>{group.title}</h4>
-                <span>{group.items.length} việc</span>
+                <span>{group.items.length}</span>
               </div>
               <p>{group.description}</p>
               <div className="mini-task-list">
@@ -858,7 +857,7 @@ function TaskView({ title, subtitle, items, mode, onToggleDone, onStartFocus, on
                     />
                   ))
                 ) : (
-                  <p className="small-muted">Chưa có việc ở nhóm này.</p>
+                  <p className="small-muted">Trống</p>
                 )}
               </div>
             </div>
@@ -873,19 +872,13 @@ function TaskView({ title, subtitle, items, mode, onToggleDone, onStartFocus, on
 
     return (
       <section className="task-section">
-        <div className="section-heading compact">
-          <div>
-            <h3>{title}</h3>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-        </div>
-
+        {heading}
         <div className="category-groups">
           {groups.map((group) => (
             <div className="category-group-card" key={group.value}>
               <div className="category-head">
                 <h4>{group.label}</h4>
-                <span>{group.items.length} việc</span>
+                <span>{group.items.length}</span>
               </div>
               <div className="task-list">
                 {group.items.map((item) => (
@@ -909,13 +902,7 @@ function TaskView({ title, subtitle, items, mode, onToggleDone, onStartFocus, on
 
   return (
     <section className="task-section">
-      <div className="section-heading compact">
-        <div>
-          <h3>{title}</h3>
-          {subtitle && <p>{subtitle}</p>}
-        </div>
-      </div>
-
+      {heading}
       <div className="task-list">
         {items.map((item) => (
           <TaskCard
@@ -1296,17 +1283,23 @@ function App() {
     return { start: formatDateLocal(startOfMonth(date)), end: formatDateLocal(endOfMonth(date)) };
   }
 
+  function handleUseExample(example) {
+    setInputText(example);
+    setEditingTaskId(null);
+    setDraftTask(parseNaturalTask(example));
+  }
+
   function renderNav() {
     const pages = [
       { key: "home", label: "Trang chính" },
+      { key: "calendar", label: "Lịch" },
       { key: "guide", label: "Hướng dẫn" },
-      { key: "calendar", label: "Calendar" },
       { key: "contact", label: "Liên hệ" },
     ];
 
     return (
-      <nav className="top-nav">
-        <button className="brand" onClick={() => setActivePage("home")}>
+      <nav className="top-nav" aria-label="Điều hướng chính">
+        <button className="brand" type="button" onClick={() => setActivePage("home")}>
           <span className="brand-mark">P</span>
           <span>PlanEase</span>
         </button>
@@ -1315,6 +1308,7 @@ function App() {
           {pages.map((page) => (
             <button
               key={page.key}
+              type="button"
               className={activePage === page.key ? "active" : ""}
               onClick={() => setActivePage(page.key)}
             >
@@ -1327,304 +1321,313 @@ function App() {
   }
 
   function renderHome() {
+    const samplePrompts = [
+      "9h tối mỗi ngày học tiếng Anh",
+      "Ngày kia nộp KLTN",
+      "Mỗi 30 phút uống nước",
+      "3h chiều họp nhóm ở thư viện",
+    ];
+    const isNotifyEnabled = notificationStatus === "Đã bật thông báo";
+
     return (
       <>
-        <section className="hero-banner">
+        <section className="hero-stage">
           <div className="hero-bg-layer" aria-hidden="true">
             <div className="hero-orb orb-1"></div>
             <div className="hero-orb orb-2"></div>
-            <div className="hero-orb orb-3"></div>
-
-            <div className="hero-floating-card floating-top">
-              <strong>3h chiều</strong>
-              <span>Họp nhóm ở thư viện</span>
-            </div>
-
-            <div className="hero-floating-card floating-middle">
-              <span className="mini-chip">Lịch nháp</span>
-              <h3>Ngày kia nộp KLTN</h3>
-              <p>08:00 • Deadline • Quan trọng</p>
-            </div>
-
-            <div className="hero-floating-card floating-bottom-left">
-              <strong>9h tối</strong>
-              <span>Học IELTS</span>
-            </div>
-
-            <div className="hero-floating-card floating-bottom-right">
-              <strong>Mỗi 30 phút</strong>
-              <span>Uống nước</span>
-            </div>
-
-            <div className="happy-mark mark-1">✦</div>
-            <div className="happy-mark mark-2">✿</div>
-            <div className="happy-mark mark-3">☻</div>
           </div>
 
-          <div className="hero-content-card">
-            <span className="eyebrow">Tạo lịch nhanh • giữ mạch tập trung</span>
-
-            <h1>
-              Gõ một câu,
-              <br />
-              bắt đầu một việc,
-              <br />
-              rồi để PlanEase kéo bạn về đúng hướng.
-            </h1>
-
-            <p>
-              Dành cho những lúc bạn đang làm việc nhưng rất dễ bị cuốn sang tin nhắn, research hoặc tab khác.
-              PlanEase giúp tạo lịch nhanh, rồi nhắc lại trong phiên làm việc để bạn không quên mình đang làm gì.
-            </p>
-
-            <div className="hero-actions">
-              <button
-                className="primary-button"
-                onClick={() => document.getElementById("task-input")?.focus()}
-              >
-                Tạo lịch ngay
-              </button>
-
-              <button
-                className="secondary-button"
-                onClick={() => setActivePage("guide")}
-              >
-                Xem cách dùng
-              </button>
+          <header className="hero-top">
+            <div className="hero-copy">
+              <h1>Gõ một câu. Ra ngay lịch làm việc.</h1>
+              <p>
+                Tự tách ngày giờ và nhắc định kỳ trong phiên làm việc để bạn luôn giữ đúng mạch.
+              </p>
             </div>
 
-            <div className="hero-stats">
-              <div>
+            <div className="hero-stats" aria-label="Thống kê nhanh">
+              <div className="hero-stat-item">
                 <strong>{todayActiveCount}</strong>
-                <span>việc hôm nay</span>
+                <span>Hôm nay</span>
               </div>
-              <div>
+              <div className="hero-stat-item">
                 <strong>{tasks.filter((task) => !task.done).length}</strong>
-                <span>việc chưa xong</span>
+                <span>Chưa xong</span>
               </div>
-              <div>
+              <div className="hero-stat-item">
                 <strong>{importantActiveCount}</strong>
-                <span>việc cần giữ mạch</span>
+                <span>Quan trọng</span>
               </div>
             </div>
-          </div>
-        </section>
+          </header>
 
-        <section className="focus-purpose-card">
-          <div>
-            <span className="section-kicker">Điểm khác biệt</span>
-            <h2>PlanEase không chỉ để “ghi lịch”, mà để giữ bạn ở đúng việc đang làm.</h2>
-            <p>
-              Khi bắt đầu một task, bạn có thể bật phiên tập trung. Trong thời lượng đã đặt, web sẽ nhắc lại theo chu kỳ
-              để kéo bạn về việc chính nếu bạn bị cuốn sang nhắn tin, research, đọc thêm hoặc mở tab khác.
-            </p>
-          </div>
-          <div className="focus-purpose-steps">
-            <span>1. Gõ nhanh việc cần làm</span>
-            <span>2. Xác nhận lịch nháp</span>
-            <span>3. Bấm “Bắt đầu tập trung”</span>
-            <span>4. Nhận nhắc lại trong phiên làm việc</span>
-          </div>
-        </section>
-
-        <section className="creator-grid">
-          <div className="card input-card">
-            <div className="section-heading">
-              <div>
-                <span className="section-kicker">Bước 1</span>
-                <h2>Nhập câu nhắc việc</h2>
-                <p>Viết tự nhiên như bạn đang nhắn tin cho chính mình.</p>
+          <div className="creator-grid">
+            <div className="card input-card">
+              <div className="card-head">
+                <div>
+                  <span className="step-label">Bước 1</span>
+                  <h2>Nhập câu nhắc việc</h2>
+                  <p>Viết tự nhiên như nhắn tin. Bấm mẫu bên dưới để thử ngay.</p>
+                </div>
               </div>
-            </div>
 
-            <textarea
-              id="task-input"
-              value={inputText}
-              onChange={(event) => setInputText(event.target.value)}
-              placeholder="Ví dụ: Sáng mai ôn thi trong 2 tiếng ở thư viện"
-              rows={5}
-            />
-
-            <div className="example-chips">
-              {[
-                "9h tối mỗi ngày học tiếng Anh",
-                "Ngày kia nộp KLTN",
-                "Mỗi 30 phút uống nước",
-                "3h chiều họp nhóm ở thư viện",
-              ].map((example) => (
-                <button key={example} onClick={() => setInputText(example)}>
-                  {example}
-                </button>
-              ))}
-            </div>
-
-            <div className="button-row">
-              <button className="primary-button" onClick={handleCreateDraft}>
-                Tạo lịch nháp
-              </button>
-              <button className="secondary-button" onClick={requestNotificationPermission}>
-                Bật thông báo
-              </button>
-              <button className="ghost-button" onClick={testNotification}>
-                Test thông báo
-              </button>
-            </div>
-
-            <p className="status-text">{notificationStatus}</p>
-          </div>
-
-          <div className="card draft-card" id="draft-editor">
-            <div className="section-heading">
-              <div>
-                <span className="section-kicker">Bước 2</span>
-                <h2>{editingTaskId ? "Sửa lịch đã lưu" : "Kiểm tra trước khi lưu"}</h2>
-                <p>
-                  {editingTaskId
-                    ? "Bạn đang chỉnh sửa một lịch đã lưu. Bấm Lưu thay đổi để cập nhật lại lịch."
-                    : "PlanEase không tự lưu ngay. Bạn có thể sửa lại nếu app hiểu chưa đúng."}
-                </p>
-              </div>
-            </div>
-
-            {!draftTask ? (
-              <EmptyState
-                title="Chưa có lịch nháp"
-                description="Nhập một câu nhắc việc rồi bấm Tạo lịch nháp để xem bản phân tích."
+              <textarea
+                id="task-input"
+                value={inputText}
+                onChange={(event) => setInputText(event.target.value)}
+                onKeyDown={(event) => {
+                  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                    handleCreateDraft();
+                  }
+                }}
+                placeholder="Ví dụ: Sáng mai ôn thi 2 tiếng ở thư viện"
+                rows={4}
               />
-            ) : (
-              <div className="draft-form">
-                <label>
-                  Tên công việc
-                  <input
-                    value={draftTask.title}
-                    onChange={(event) => updateDraft("title", event.target.value)}
-                  />
-                </label>
 
-                <div className="form-grid two">
-                  <label>
-                    Ngày
-                    <input
-                      type="date"
-                      value={draftTask.date}
-                      onChange={(event) => updateDraft("date", event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Giờ bắt đầu
-                    <input
-                      type="time"
-                      value={draftTask.startTime}
-                      onChange={(event) => updateDraft("startTime", event.target.value)}
-                    />
-                  </label>
+              <div className="sample-strip">
+                <span className="sample-label">Mẫu nhanh:</span>
+                <div className="example-chips">
+                  {samplePrompts.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() => handleUseExample(example)}
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="input-footer">
+                <div className="button-row">
+                  <button className="primary-button" type="button" onClick={handleCreateDraft}>
+                    Tạo lịch nháp
+                  </button>
+                  {inputText && (
+                    <button
+                      className="ghost-button"
+                      type="button"
+                      onClick={() => setInputText("")}
+                    >
+                      Xóa chữ
+                    </button>
+                  )}
                 </div>
 
-                <div className="form-grid three">
-                  <label>
-                    Thời lượng
-                    <input
-                      type="number"
-                      min="1"
-                      value={draftTask.durationValue}
-                      onChange={(event) => updateDraft("durationValue", Number(event.target.value))}
-                    />
-                  </label>
-                  <label>
-                    Đơn vị
-                    <select
-                      value={draftTask.durationUnit}
-                      onChange={(event) => updateDraft("durationUnit", event.target.value)}
+                <div className="notify-bar">
+                  <span className="notify-status">
+                    <span className={isNotifyEnabled ? "notify-dot active" : "notify-dot"}></span>
+                    {notificationStatus}
+                  </span>
+                  <div className="notify-actions">
+                    <button
+                      className="secondary-button compact-btn"
+                      type="button"
+                      onClick={requestNotificationPermission}
                     >
-                      <option value="minute">Phút</option>
-                      <option value="hour">Giờ</option>
-                      <option value="day">Ngày</option>
-                    </select>
-                  </label>
-                  <label>
-                    Nhắc trước
-                    <select
-                      value={draftTask.remindBefore}
-                      onChange={(event) => updateDraft("remindBefore", Number(event.target.value))}
+                      Bật thông báo
+                    </button>
+                    <button
+                      className="ghost-button compact-btn"
+                      type="button"
+                      onClick={testNotification}
                     >
-                      {REMIND_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
-                <div className="focus-setting-box">
-                  <div>
-                    <strong>Chống lạc việc khi đang làm</strong>
-                    <p>Trong phiên tập trung, PlanEase sẽ nhắc lại theo chu kỳ để kéo bạn về đúng việc chính.</p>
+                      Thử
+                    </button>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="card draft-card" id="draft-editor">
+              <div className="card-head">
+                <div>
+                  <span className="step-label">{editingTaskId ? "Chỉnh sửa" : "Bước 2"}</span>
+                  <h2>{editingTaskId ? "Sửa lịch đã lưu" : "Kiểm tra & lưu lịch"}</h2>
+                  <p>
+                    {editingTaskId
+                      ? "Cập nhật thông tin rồi bấm Lưu thay đổi."
+                      : "Chỉnh nhanh trước khi lưu vào danh sách."}
+                  </p>
+                </div>
+              </div>
+
+              {!draftTask ? (
+                <div className="draft-empty">
+                  <div>
+                    <h3>Bản nháp sẽ hiện ngay tại đây</h3>
+                    <p>PlanEase tự tách các trường chính để bạn kiểm tra trong 3 giây:</p>
+                  </div>
+
+                  <div className="extract-preview-grid">
+                    <div className="extract-pill">
+                      <span>Thời gian</span>
+                      <strong>Ngày & giờ bắt đầu</strong>
+                    </div>
+                    <div className="extract-pill">
+                      <span>Thời lượng</span>
+                      <strong>Phút / Giờ / Ngày</strong>
+                    </div>
+                    <div className="extract-pill">
+                      <span>Phân loại</span>
+                      <strong>Ưu tiên & địa điểm</strong>
+                    </div>
+                    <div className="extract-pill">
+                      <span>Tập trung</span>
+                      <strong>Nhắc lại theo chu kỳ</strong>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="draft-form">
                   <label>
-                    Nhắc tập trung mỗi
+                    Tên công việc
+                    <input
+                      value={draftTask.title}
+                      onChange={(event) => updateDraft("title", event.target.value)}
+                    />
+                  </label>
+
+                  <div className="form-grid two">
+                    <label>
+                      Ngày
+                      <input
+                        type="date"
+                        value={draftTask.date}
+                        onChange={(event) => updateDraft("date", event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Giờ bắt đầu
+                      <input
+                        type="time"
+                        value={draftTask.startTime}
+                        onChange={(event) => updateDraft("startTime", event.target.value)}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="form-grid three">
+                    <label>
+                      Thời lượng
+                      <input
+                        type="number"
+                        min="1"
+                        value={draftTask.durationValue}
+                        onChange={(event) => updateDraft("durationValue", Number(event.target.value))}
+                      />
+                    </label>
+                    <label>
+                      Đơn vị
+                      <select
+                        value={draftTask.durationUnit}
+                        onChange={(event) => updateDraft("durationUnit", event.target.value)}
+                      >
+                        <option value="minute">Phút</option>
+                        <option value="hour">Giờ</option>
+                        <option value="day">Ngày</option>
+                      </select>
+                    </label>
+                    <label>
+                      Nhắc trước
+                      <select
+                        value={draftTask.remindBefore}
+                        onChange={(event) => updateDraft("remindBefore", Number(event.target.value))}
+                      >
+                        {REMIND_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="focus-setting-box">
+                    <div>
+                      <strong>Nhắc giữ mạch tập trung</strong>
+                      <p>Kéo bạn về việc chính định kỳ khi chạy phiên tập trung.</p>
+                    </div>
                     <select
+                      aria-label="Chu kỳ nhắc tập trung"
                       value={draftTask.focusInterval}
                       onChange={(event) => updateDraft("focusInterval", Number(event.target.value))}
                     >
-                      <option value={3}>3 phút</option>
-                      <option value={5}>5 phút</option>
-                      <option value={10}>10 phút</option>
-                      <option value={15}>15 phút</option>
-                      <option value={20}>20 phút</option>
-                      <option value={30}>30 phút</option>
+                      <option value={3}>Mỗi 3 phút</option>
+                      <option value={5}>Mỗi 5 phút</option>
+                      <option value={10}>Mỗi 10 phút</option>
+                      <option value={15}>Mỗi 15 phút</option>
+                      <option value={20}>Mỗi 20 phút</option>
+                      <option value={30}>Mỗi 30 phút</option>
                     </select>
-                  </label>
-                </div>
+                  </div>
 
-                <div className="form-grid two">
-                  <label>
-                    Loại công việc
-                    <select
-                      value={draftTask.type}
-                      onChange={(event) => updateDraft("type", event.target.value)}
-                    >
-                      {TASK_TYPES.map((type) => (
-                        <option key={type.value} value={type.value}>
-                          {type.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="form-grid two">
+                    <label>
+                      Loại việc
+                      <select
+                        value={draftTask.type}
+                        onChange={(event) => updateDraft("type", event.target.value)}
+                      >
+                        {TASK_TYPES.map((type) => (
+                          <option key={type.value} value={type.value}>
+                            {type.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-                  <label>
-                    Địa điểm
-                    <input
-                      value={draftTask.location}
-                      onChange={(event) => updateDraft("location", event.target.value)}
-                      placeholder="Ví dụ: thư viện, FTU, Zoom"
-                    />
-                  </label>
-                </div>
+                    <label>
+                      Địa điểm
+                      <input
+                        value={draftTask.location}
+                        onChange={(event) => updateDraft("location", event.target.value)}
+                        placeholder="Thư viện, FTU, Zoom..."
+                      />
+                    </label>
+                  </div>
 
-                {draftTask.type === "custom" && (
-                  <label>
-                    Tên loại tự nhập
-                    <input
-                      value={draftTask.customType}
-                      onChange={(event) => updateDraft("customType", event.target.value)}
-                      placeholder="Ví dụ: CLB, thực tập, khóa luận"
-                    />
-                  </label>
-                )}
+                  {draftTask.type === "custom" && (
+                    <label>
+                      Tên loại tự nhập
+                      <input
+                        value={draftTask.customType}
+                        onChange={(event) => updateDraft("customType", event.target.value)}
+                        placeholder="Ví dụ: CLB, thực tập, khóa luận"
+                      />
+                    </label>
+                  )}
 
-                <div className="repeat-box">
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={draftTask.repeatEnabled}
-                      onChange={(event) => updateDraft("repeatEnabled", event.target.checked)}
-                    />
-                    <span>Lặp lại theo chu kỳ</span>
-                  </label>
+                  <div className="draft-toggles-row">
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={draftTask.isUrgent}
+                        onChange={(event) => updateDraft("isUrgent", event.target.checked)}
+                      />
+                      <span>Gấp</span>
+                    </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={draftTask.isImportant}
+                        onChange={(event) => updateDraft("isImportant", event.target.checked)}
+                      />
+                      <span>Quan trọng</span>
+                    </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={draftTask.repeatEnabled}
+                        onChange={(event) => updateDraft("repeatEnabled", event.target.checked)}
+                      />
+                      <span>Lặp định kỳ</span>
+                    </label>
+                  </div>
 
                   {draftTask.repeatEnabled && (
-                    <div className="form-grid two">
+                    <div className="repeat-inline-grid form-grid two">
                       <label>
                         Mỗi
                         <input
@@ -1650,52 +1653,32 @@ function App() {
                       </label>
                     </div>
                   )}
-                </div>
 
-                <div className="priority-edit-row">
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={draftTask.isUrgent}
-                      onChange={(event) => updateDraft("isUrgent", event.target.checked)}
-                    />
-                    <span>Công việc gấp</span>
-                  </label>
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={draftTask.isImportant}
-                      onChange={(event) => updateDraft("isImportant", event.target.checked)}
-                    />
-                    <span>Công việc quan trọng</span>
-                  </label>
+                  <div className="button-row">
+                    <button className="primary-button" type="button" onClick={saveDraft}>
+                      {editingTaskId ? "Lưu thay đổi" : "Xác nhận & lưu"}
+                    </button>
+                    <button className="ghost-button" type="button" onClick={cancelDraft}>
+                      Hủy
+                    </button>
+                  </div>
                 </div>
-
-                <div className="button-row">
-                  <button className="primary-button" onClick={saveDraft}>
-                    {editingTaskId ? "Lưu thay đổi" : "Xác nhận và lưu"}
-                  </button>
-                  <button className="secondary-button" onClick={cancelDraft}>
-                    {editingTaskId ? "Hủy chỉnh sửa" : "Hủy lịch nháp"}
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </section>
 
         <section className="card task-board">
           <div className="section-heading">
             <div>
-              <span className="section-kicker">Theo dõi</span>
-              <h2>Lịch & công việc của bạn</h2>
-              <p>Lọc theo thời gian, rồi chọn cách xem phù hợp với việc bạn đang cần xử lý.</p>
+              <h2>Danh sách việc</h2>
+              <p>Lọc theo thời gian hoặc đổi cách sắp xếp để ưu tiên việc quan trọng.</p>
             </div>
           </div>
 
           <div className="task-toolbar">
             <div>
-              <span className="toolbar-label">Khoảng thời gian</span>
+              <span className="toolbar-label">Thời gian</span>
               <div className="segmented-control">
                 {[
                   ["today", "Hôm nay"],
@@ -1706,6 +1689,7 @@ function App() {
                 ].map(([value, label]) => (
                   <button
                     key={value}
+                    type="button"
                     className={taskRangeMode === value ? "active" : ""}
                     onClick={() => setTaskRangeMode(value)}
                   >
@@ -1716,15 +1700,16 @@ function App() {
             </div>
 
             <div>
-              <span className="toolbar-label">Kiểu xem</span>
+              <span className="toolbar-label">Hiển thị</span>
               <div className="segmented-control">
                 {[
-                  ["time", "Theo thời gian"],
-                  ["priority", "Theo ưu tiên"],
-                  ["category", "Nhóm hoạt động"],
+                  ["time", "Thời gian"],
+                  ["priority", "Ưu tiên"],
+                  ["category", "Nhóm việc"],
                 ].map(([value, label]) => (
                   <button
                     key={value}
+                    type="button"
                     className={taskViewMode === value ? "active" : ""}
                     onClick={() => setTaskViewMode(value)}
                   >
@@ -1757,8 +1742,9 @@ function App() {
           )}
 
           <TaskView
-            title="Công việc đang làm"
-            subtitle={`${activeListItems.length} việc cần xử lý trong bộ lọc hiện tại.`}
+            title="Cần làm"
+            emptyTitle="Không có việc nào cần làm"
+            emptyDescription="Thử đổi khoảng thời gian hoặc tạo nhanh một lịch mới ở phía trên."
             items={activeListItems}
             mode={taskViewMode}
             onToggleDone={toggleTaskDone}
@@ -1769,8 +1755,9 @@ function App() {
           />
 
           <TaskView
-            title="Công việc đã xong"
-            subtitle={`${doneListItems.length} việc đã hoàn thành trong bộ lọc hiện tại.`}
+            title="Đã hoàn thành"
+            emptyTitle="Chưa có việc hoàn thành"
+            emptyDescription="Tick vào ô bên trái thẻ công việc để chuyển xuống đây."
             items={doneListItems}
             mode={taskViewMode}
             onToggleDone={toggleTaskDone}
@@ -1798,135 +1785,113 @@ function App() {
       <section className="guide-page">
         <div className="guide-hero card">
           <div>
-            <span className="section-kicker">Hướng dẫn</span>
-            <h1>Dùng PlanEase thế nào để đỡ lạc việc khi đang làm?</h1>
+            <span className="step-label">Hướng dẫn nhanh</span>
+            <h1>Dùng PlanEase trong 30 giây</h1>
             <p>
-              PlanEase phù hợp với người dễ quên mình đang làm gì khi bị tin nhắn, research hoặc tab khác kéo đi.
-              Bạn chỉ cần gõ việc, kiểm tra lịch nháp, lưu lại và bật phiên tập trung khi bắt đầu làm.
+              Tạo lịch bằng câu nói tự nhiên và bật phiên tập trung để luôn quay lại đúng việc chính.
             </p>
           </div>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => setActivePage("home")}
+          >
+            Tạo lịch ngay
+          </button>
+        </div>
+
+        <div className="flow-grid">
+          <article className="flow-step">
+            <span className="flow-num">1</span>
+            <h3>Gõ tự nhiên</h3>
+            <p>Nhập việc cần làm kèm giờ, ngày hoặc chu kỳ lặp vào ô Bước 1.</p>
+          </article>
+
+          <article className="flow-step">
+            <span className="flow-num">2</span>
+            <h3>Duyệt lịch nháp</h3>
+            <p>Kiểm tra nhanh các trường tự tách ở Bước 2 rồi bấm Xác nhận & lưu.</p>
+          </article>
+
+          <article className="flow-step">
+            <span className="flow-num">3</span>
+            <h3>Bật tập trung</h3>
+            <p>Bấm “Tập trung” trên thẻ việc để nhận nhắc lại mỗi 3–30 phút.</p>
+          </article>
+
+          <article className="flow-step">
+            <span className="flow-num">4</span>
+            <h3>Đánh dấu xong</h3>
+            <p>Tick hoàn thành khi xong việc để danh sách luôn gọn gàng.</p>
+          </article>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <h2>Thử bấm một mẫu câu</h2>
+              <p>Bấm bất kỳ câu nào bên dưới để tự điền và mở sẵn bản nháp ở Trang chính.</p>
+            </div>
+          </div>
+          <div className="guide-example-grid">
+            {examples.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => {
+                  handleUseExample(example);
+                  setActivePage("home");
+                }}
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="guide-tips-grid">
+          <article className="tip-card">
+            <h3>Xem theo Lịch & Lặp định kỳ</h3>
+            <p>
+              Tab Lịch hiển thị toàn bộ lần lặp theo ngày, tuần hoặc tháng. Ở Trang chính, mỗi việc
+              lặp chỉ hiện một thẻ đại diện để tránh rối mắt.
+            </p>
+          </article>
+
+          <article className="tip-card">
+            <h3>Lọc & Sắp xếp ưu tiên</h3>
+            <p>
+              Chuyển nhanh giữa xem theo Thời gian, Ma trận ưu tiên (Gấp / Quan trọng) hoặc theo
+              Nhóm việc để biết nên làm gì trước.
+            </p>
+          </article>
+
+          <article className="tip-card">
+            <h3>Bật thông báo trình duyệt</h3>
+            <p>
+              Bấm “Bật thông báo” → chọn Cho phép → bấm “Thử”. Giữ tab PlanEase mở để nhận nhắc
+              tập trung đúng chu kỳ.
+            </p>
+          </article>
+
+          <article className="tip-card">
+            <h3>Đóng khung nhắc trong web</h3>
+            <p>
+              Bấm dấu × trên thẻ thông báo ở góc dưới để ẩn khung nhắc. Thao tác này không xóa
+              công việc khỏi lịch của bạn.
+            </p>
+          </article>
         </div>
 
         <div className="important-note-card">
           <div className="note-icon">!</div>
           <div>
-            <h2>Lưu ý quan trọng trước khi dùng</h2>
+            <h2>Lưu ý lưu trữ (Bản demo)</h2>
             <p>
-              PlanEase bản MVP lưu dữ liệu ngay trên trình duyệt của bạn. Tải lại trang hoặc
-              tắt máy rồi mở lại vẫn còn dữ liệu nếu bạn dùng cùng trình duyệt và cùng địa chỉ web.
+              Dữ liệu được lưu trực tiếp trên trình duyệt hiện tại (chưa đồng bộ giữa các thiết bị).
+              Hãy dùng cố định một trình duyệt và không xóa dữ liệu trang web nếu bạn muốn giữ lịch.
             </p>
-
-            <div className="note-grid">
-              <div>
-                <strong>Nên làm</strong>
-                <p>Dùng cố định một trình duyệt, không xóa dữ liệu website khi vẫn cần giữ lịch.</p>
-              </div>
-              <div>
-                <strong>Cần tránh</strong>
-                <p>Đổi máy, đổi trình duyệt hoặc xóa cache/site data vì lịch có thể không còn.</p>
-              </div>
-              <div>
-                <strong>Cần nhớ</strong>
-                <p>Đây là bản demo chưa có đăng nhập, nên dữ liệu chưa tự đồng bộ giữa nhiều thiết bị.</p>
-              </div>
-            </div>
           </div>
-        </div>
-
-        <div className="guide-grid">
-          <article className="simple-guide-card">
-            <span className="guide-number">01</span>
-            <h3>PlanEase dùng để làm gì?</h3>
-            <p>
-              PlanEase giúp bạn tạo lịch nhanh bằng cách gõ một câu nhắc việc bình thường.
-              Web sẽ tự tách câu thành ngày, giờ, loại việc, thời lượng và nhắc trước để bạn kiểm tra lại.
-            </p>
-          </article>
-
-          <article className="simple-guide-card highlight-guide-card">
-            <span className="guide-number">02</span>
-            <h3>Cách dùng phiên tập trung</h3>
-            <ol className="guide-step-list">
-              <li>Tạo hoặc chọn một việc cần làm.</li>
-              <li>Bấm “Bắt đầu tập trung” trên thẻ công việc.</li>
-              <li>PlanEase sẽ nhắc lại mỗi 3, 5, 10, 15, 20 hoặc 30 phút tùy bạn chọn.</li>
-              <li>Khi bị cuốn sang việc khác, hãy nhìn thông báo và quay lại việc chính.</li>
-            </ol>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">03</span>
-            <h3>Cách tạo công việc mới</h3>
-            <ol className="guide-step-list">
-              <li>Vào Trang chính.</li>
-              <li>Nhập câu nhắc việc vào ô lớn.</li>
-              <li>Bấm “Tạo lịch nháp”.</li>
-              <li>Kiểm tra lại ngày, giờ, loại việc và nhắc trước.</li>
-              <li>Sửa nếu có chỗ chưa đúng.</li>
-              <li>Bấm “Xác nhận và lưu”.</li>
-            </ol>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">04</span>
-            <h3>Ví dụ câu có thể nhập</h3>
-            <div className="guide-example-grid">
-              {examples.map((example) => (
-                <button key={example} onClick={() => {
-                  setActivePage("home");
-                  setInputText(example);
-                }}>
-                  {example}
-                </button>
-              ))}
-            </div>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">05</span>
-            <h3>Cách dùng lịch</h3>
-            <p>
-              Tab Calendar cho bạn xem công việc theo ngày, tuần hoặc tháng. Dùng nút Trước,
-              Hôm nay và Sau để chuyển khoảng thời gian. Công việc lặp lại sẽ hiện trong lịch,
-              còn ở danh sách chính chỉ hiện một thẻ đại diện để không bị rối.
-            </p>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">06</span>
-            <h3>Cách lọc và sắp xếp</h3>
-            <p>
-              Bạn có thể xem việc hôm nay, tuần này, tháng này, tất cả hoặc khoảng ngày tự chọn.
-              Sau đó chọn xem theo thời gian, theo ưu tiên hoặc theo nhóm hoạt động.
-            </p>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">07</span>
-            <h3>Cách đánh dấu đã xong</h3>
-            <p>
-              Mỗi thẻ có ô “Đánh dấu xong”. Khi tick, việc sẽ chuyển xuống phần Công việc đã xong.
-              Nếu tick nhầm, bạn chỉ cần bỏ tick để chuyển lại.
-            </p>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">08</span>
-            <h3>Cách bật thông báo</h3>
-            <p>
-              Bấm “Bật thông báo”, chọn “Cho phép” khi trình duyệt hỏi quyền, rồi bấm
-              “Test thông báo”. Nên giữ tab PlanEase đang mở để nhắc việc hoạt động ổn định.
-            </p>
-          </article>
-
-          <article className="simple-guide-card">
-            <span className="guide-number">09</span>
-            <h3>Cách đóng thông báo đã xem</h3>
-            <p>
-              Khi khung nhắc việc hiện trong web, bấm dấu × ở góc phải để đóng.
-              Việc đóng thông báo chỉ ẩn khung nhắc, không xóa công việc khỏi lịch.
-            </p>
-          </article>
         </div>
       </section>
     );
@@ -1936,6 +1901,14 @@ function App() {
     const { start, end } = getCalendarRange();
     const occurrences = getCalendarOccurrences(tasks, start, end);
     const date = parseDateLocal(calendarDate);
+    const todayString = formatDateLocal(new Date());
+
+    const periodLabel =
+      calendarView === "day"
+        ? formatDisplayDate(calendarDate)
+        : calendarView === "week"
+          ? `Tuần ${formatShortDate(start)} – ${formatShortDate(end)}`
+          : `Tháng ${date.getMonth() + 1}, ${date.getFullYear()}`;
 
     const days =
       calendarView === "day"
@@ -1948,23 +1921,31 @@ function App() {
 
     return (
       <section className="calendar-page card">
-        <div className="section-heading">
+        <div className="calendar-header">
           <div>
-            <span className="section-kicker">Calendar</span>
-            <h2>Xem lịch theo ngày, tuần hoặc tháng</h2>
-            <p>Các công việc lặp lại được hiển thị trong khoảng thời gian bạn đang xem.</p>
+            <span className="step-label">Lịch trình</span>
+            <h1>{periodLabel}</h1>
+            <p>Hiển thị toàn bộ công việc và các lịch lặp lại trong khoảng đang chọn.</p>
           </div>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => setActivePage("home")}
+          >
+            + Thêm lịch
+          </button>
         </div>
 
         <div className="calendar-controls">
           <div className="segmented-control">
             {[
-              ["day", "Theo ngày"],
-              ["week", "Theo tuần"],
-              ["month", "Theo tháng"],
+              ["day", "Ngày"],
+              ["week", "Tuần"],
+              ["month", "Tháng"],
             ].map(([value, label]) => (
               <button
                 key={value}
+                type="button"
                 className={calendarView === value ? "active" : ""}
                 onClick={() => setCalendarView(value)}
               >
@@ -1974,14 +1955,14 @@ function App() {
           </div>
 
           <div className="calendar-nav">
-            <button className="secondary-button" onClick={() => changeCalendar("prev")}>
-              Trước
+            <button className="ghost-button compact-btn" type="button" onClick={() => changeCalendar("prev")}>
+              ← Trước
             </button>
-            <button className="primary-button" onClick={() => changeCalendar("today")}>
+            <button className="secondary-button compact-btn" type="button" onClick={() => changeCalendar("today")}>
               Hôm nay
             </button>
-            <button className="secondary-button" onClick={() => changeCalendar("next")}>
-              Sau
+            <button className="ghost-button compact-btn" type="button" onClick={() => changeCalendar("next")}>
+              Sau →
             </button>
           </div>
         </div>
@@ -1989,10 +1970,14 @@ function App() {
         <div className={`calendar-grid ${calendarView}`}>
           {days.map((day, index) => {
             const dayItems = occurrences.filter((item) => item.date === day);
+            const weekdayIndex = (parseDateLocal(day).getDay() + 6) % 7;
+            const dayLabel = calendarView === "week" ? WEEKDAY_LABELS[index] : WEEKDAY_LABELS[weekdayIndex];
+            const isToday = day === todayString;
+
             return (
-              <div className="calendar-day-card" key={day}>
+              <div className={`calendar-day-card ${isToday ? "is-today" : ""}`} key={day}>
                 <div className="calendar-day-head">
-                  <strong>{calendarView === "week" ? WEEKDAY_LABELS[index] : formatShortDate(day)}</strong>
+                  <strong>{isToday ? `${dayLabel} • Hôm nay` : dayLabel}</strong>
                   <span>{formatShortDate(day)}</span>
                 </div>
 
@@ -2024,82 +2009,91 @@ function App() {
       <section className="contact-page">
         <div className="contact-layout">
           <div className="card contact-intro">
-            <span className="section-kicker">Liên hệ</span>
-            <h1>Góp ý để PlanEase dễ dùng hơn</h1>
+            <span className="step-label">Liên hệ</span>
+            <h1>Góp ý để PlanEase tốt hơn</h1>
             <p>
-              Phản hồi của bạn sẽ được lưu trong trình duyệt để phục vụ demo, đồng thời mở email
-              đã điền sẵn để gửi tới quản trị viên.
+              Phản hồi của bạn sẽ được lưu lại trong bản demo và mở sẵn email gửi về nhóm phát triển.
             </p>
-            <div className="email-pill">{OWNER_EMAIL}</div>
+            <a className="email-pill" href={`mailto:${OWNER_EMAIL}`}>
+              {OWNER_EMAIL}
+            </a>
           </div>
 
           <form className="card contact-form" onSubmit={handleFeedbackSubmit}>
-            <label>
-              Tên của bạn
-              <input
-                required
-                value={feedbackForm.name}
-                onChange={(event) => setFeedbackForm((prev) => ({ ...prev, name: event.target.value }))}
-                placeholder="Nhập tên"
-              />
-            </label>
+            <div className="form-grid two">
+              <label>
+                Tên của bạn
+                <input
+                  required
+                  value={feedbackForm.name}
+                  onChange={(event) => setFeedbackForm((prev) => ({ ...prev, name: event.target.value }))}
+                  placeholder="Nguyễn Văn A"
+                />
+              </label>
 
-            <label>
-              Email
-              <input
-                type="email"
-                required
-                value={feedbackForm.email}
-                onChange={(event) => setFeedbackForm((prev) => ({ ...prev, email: event.target.value }))}
-                placeholder="email@example.com"
-              />
-            </label>
+              <label>
+                Email
+                <input
+                  type="email"
+                  required
+                  value={feedbackForm.email}
+                  onChange={(event) => setFeedbackForm((prev) => ({ ...prev, email: event.target.value }))}
+                  placeholder="email@example.com"
+                />
+              </label>
+            </div>
 
             <label>
               Nội dung góp ý
               <textarea
                 required
-                rows={7}
+                rows={5}
                 value={feedbackForm.message}
                 onChange={(event) => setFeedbackForm((prev) => ({ ...prev, message: event.target.value }))}
-                placeholder="Bạn thấy PlanEase cần sửa gì?"
+                placeholder="Bạn muốn PlanEase cải thiện điều gì?"
               />
             </label>
 
-            <button className="primary-button" type="submit">
-              Gửi góp ý qua email
-            </button>
+            <div className="button-row">
+              <button className="primary-button" type="submit">
+                Gửi góp ý
+              </button>
+            </div>
           </form>
         </div>
 
         <div className="card feedback-history">
           <div className="section-heading compact">
-            <div>
-              <h2>Feedback đã gửi trong bản demo</h2>
-              <p>Dữ liệu này được lưu cục bộ trên trình duyệt.</p>
-            </div>
+            <h3>
+              Góp ý đã gửi
+              <span className="section-count">{feedbacks.length}</span>
+            </h3>
           </div>
 
           {feedbacks.length ? (
             <div className="feedback-list">
               {feedbacks.map((feedback) => (
                 <article key={feedback.id} className="feedback-item">
-                  <strong>{feedback.name}</strong>
-                  <span>{feedback.email}</span>
+                  <div className="feedback-item-head">
+                    <strong>{feedback.name}</strong>
+                    <span>{feedback.email}</span>
+                  </div>
                   <p>{feedback.message}</p>
                 </article>
               ))}
             </div>
           ) : (
             <EmptyState
-              title="Chưa có feedback"
-              description="Khi người dùng gửi góp ý, nội dung sẽ hiện ở đây để tiện demo."
+              title="Chưa có góp ý nào"
+              description="Các góp ý bạn gửi trong bản demo sẽ hiển thị tại đây."
             />
           )}
         </div>
       </section>
     );
   }
+
+  const hasFocusDock = Boolean(activeFocusTask && activeFocusSession);
 
   return (
     <div className="app-shell">
@@ -2112,13 +2106,13 @@ function App() {
         {activePage === "contact" && renderContact()}
       </main>
 
-      {activeFocusTask && activeFocusSession && (
+      {hasFocusDock && (
         <div className="focus-dock">
           <div>
             <span className="focus-dock-label">Đang tập trung</span>
             <h3>{activeFocusTask.title}</h3>
             <p>
-              Kết thúc lúc {formatClockFromDate(activeFocusSession.endAt)} • nhắc lại mỗi {activeFocusSession.intervalMinutes} phút
+              Đến {formatClockFromDate(activeFocusSession.endAt)} • nhắc mỗi {activeFocusSession.intervalMinutes} phút
             </p>
           </div>
           <div className="focus-dock-actions">
@@ -2126,18 +2120,19 @@ function App() {
               Tạm dừng
             </button>
             <button className="primary-button" type="button" onClick={() => toggleTaskDone(activeFocusTask.id)}>
-              Đã xong
+              Hoàn thành
             </button>
           </div>
         </div>
       )}
 
       {activeReminders.length > 0 && (
-        <div className="reminder-stack">
+        <div className={`reminder-stack ${hasFocusDock ? "with-dock" : ""}`}>
           {activeReminders.map((reminder) => (
             <div className="reminder-card" key={reminder.id}>
               <button
                 className="reminder-close"
+                type="button"
                 onClick={() => dismissReminder(reminder.id)}
                 aria-label="Đóng thông báo"
               >
